@@ -266,7 +266,7 @@ resource "aws_lambda_function" "autoscaler-lambda" {
   handler          = "autoscaler.handler"
   provider         = aws.us-east-1
   role             = aws_iam_role.autoscaler-lambda-role.arn
-  runtime          = "python3.8"
+  runtime          = "python3.13"
   source_code_hash = data.archive_file.autoscaler-lambda.output_base64sha256
 
   environment {
