@@ -56,7 +56,18 @@ def scope_roles:
          Condition: {ArnLike: {"iam:PolicyARN": $r.policies}}}
     ];
 
-if $mode == "apply" then .apply | scope_roles
+# Pike 1.0.17 omits CreateRoute for the inline internet gateway route in
+# infra/modules/vpc/resources.tf. Replacement tables get new IDs but retain Name.
+def allow_public_routes:
+  .Statement += [{
+    Sid: "CreateMinecraftPublicRoutes",
+    Effect: "Allow",
+    Action: ["ec2:CreateRoute"],
+    Resource: ["arn:aws:ec2:*:\($account):route-table/*"],
+    Condition: {StringLike: {"ec2:ResourceTag/Name": "mod-public-route-table-*"}}
+  }];
+
+if $mode == "apply" then .apply | scope_roles | allow_public_routes
 else
   [.plan.Statement[].Action[] | ascii_downcase] as $existing
   | (refresh_reads - $existing) as $extra
