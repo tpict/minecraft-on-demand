@@ -49,7 +49,14 @@ resource "aws_ecs_service" "service" {
   propagate_tags  = "TASK_DEFINITION"
   task_definition = aws_ecs_task_definition.task-definition.arn
 
-  deployment_minimum_healthy_percent = 50
+  # Stop the current world writer before starting its replacement.
+  deployment_minimum_healthy_percent = 0
+  deployment_maximum_percent         = 100
+
+  lifecycle {
+    # Lambda and the watchdog control scaling after creation.
+    ignore_changes = [desired_count]
+  }
 
   capacity_provider_strategy {
     base              = 1
@@ -69,6 +76,7 @@ resource "aws_ecs_task_definition" "task-definition" {
     {
       environment      = local.server_environment_variables
       essential        = false
+      stopTimeout      = 120
       image            = local.minecraft_server_config["image"]
       logConfiguration = var.server_debug ? {
         logDriver = "awslogs"
@@ -171,12 +179,20 @@ resource "aws_efs_access_point" "file-system-access-point" {
 resource "aws_efs_file_system" "file-system" {
   encrypted = true
 
-  #  lifecycle {
-  #    prevent_destroy = true
-  #  }
+  lifecycle {
+    prevent_destroy = true
+  }
 
   tags = {
     Name = random_id.file-system-name.dec
+  }
+}
+
+resource "aws_efs_backup_policy" "world" {
+  file_system_id = aws_efs_file_system.file-system.id
+
+  backup_policy {
+    status = "ENABLED"
   }
 }
 
