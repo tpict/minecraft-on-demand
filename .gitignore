@@ -14,3 +14,5 @@ dist
 *.terraform
 *tfstate*
 variables.json
+*.tfvars
+*.tfvars.json
