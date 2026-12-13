@@ -1,6 +1,6 @@
-# Existing public Route 53 hosted zone, without a trailing dot.
+# Parent domain at your DNS provider, without a trailing dot.
 domain_name = "example.com"
-aws_region  = "eu-central-1"
+aws_region  = "us-east-1"
 
 tags = {
   project-managed-by = "terraform"

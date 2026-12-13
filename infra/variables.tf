@@ -10,6 +10,12 @@ variable "domain_name" {
   type        = string
 }
 
+variable "manage_parent_ns_record" {
+  description = "Create the subdomain delegation in an existing Route 53 parent zone. Leave false for external DNS."
+  type        = bool
+  default     = false
+}
+
 variable "fargate_spot_pricing" {
   default     = false
   description = "Use Fargate Spot pricing if set to true."

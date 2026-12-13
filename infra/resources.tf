@@ -33,7 +33,7 @@ resource "aws_cloudwatch_log_subscription_filter" "query-log-subscription-filter
   ]
 
   destination_arn = aws_lambda_function.autoscaler-lambda.arn
-  filter_pattern  = local.subdomain
+  filter_pattern  = jsonencode(local.subdomain)
   log_group_name  = aws_cloudwatch_log_group.query-log-group.name
   name            = random_id.query-log-subscription-filter-name.dec
   provider        = aws.us-east-1
@@ -346,12 +346,13 @@ resource "aws_route53_record" "hosted-zone-a-record" {
 }
 
 resource "aws_route53_record" "root-hosted-zone-ns-record" {
+  count    = var.manage_parent_ns_record ? 1 : 0
   name     = local.subdomain
   provider = aws.us-east-1
   records  = aws_route53_zone.hosted-zone.name_servers
   ttl      = 172800
   type     = "NS"
-  zone_id  = data.aws_route53_zone.root-hosted-zone.zone_id
+  zone_id  = data.aws_route53_zone.root-hosted-zone[0].zone_id
 }
 
 resource "aws_route53_zone" "hosted-zone" {
