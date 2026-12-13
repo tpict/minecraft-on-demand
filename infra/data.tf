@@ -34,7 +34,6 @@ data "aws_iam_policy_document" "file-system-policy-document" {
     actions = [
       "elasticfilesystem:ClientMount",
       "elasticfilesystem:ClientWrite",
-      "elasticfilesystem:DescribeFileSystems",
     ]
     effect    = "Allow"
     resources = [aws_efs_file_system.file-system.arn]
@@ -49,14 +48,26 @@ data "aws_iam_policy_document" "file-system-policy-document" {
 
 data "aws_iam_policy_document" "hosted-zone-policy-document" {
   statement {
-    actions = [
-      "route53:GetHostedZone",
-      "route53:ChangeResourceRecordSets",
-      "route53:ListResourceRecordSets",
-    ]
-    effect    = "Allow"
-    //noinspection HILUnresolvedReference
+    actions   = ["route53:ChangeResourceRecordSets"]
     resources = [aws_route53_zone.hosted-zone.arn]
+
+    condition {
+      test     = "ForAllValues:StringEquals"
+      variable = "route53:ChangeResourceRecordSetsNormalizedRecordNames"
+      values   = [lower(trimsuffix(local.subdomain, "."))]
+    }
+
+    condition {
+      test     = "ForAllValues:StringEquals"
+      variable = "route53:ChangeResourceRecordSetsRecordTypes"
+      values   = ["A"]
+    }
+
+    condition {
+      test     = "ForAllValues:StringEquals"
+      variable = "route53:ChangeResourceRecordSetsActions"
+      values   = ["UPSERT"]
+    }
   }
 }
 
@@ -68,7 +79,7 @@ data "aws_iam_policy_document" "query-log-group-policy-document" {
     ]
 
     resources = [
-      "${aws_cloudwatch_log_group.query-log-group.arn}/*"
+      "${aws_cloudwatch_log_group.query-log-group.arn}:*"
     ]
 
     principals {
@@ -100,20 +111,34 @@ data "aws_iam_policy_document" "server-notifications-topic-policy-document" {
   }
 }
 
-data "aws_iam_policy_document" "service-policy-document" {
+data "aws_iam_policy_document" "autoscaler-service-policy-document" {
   statement {
-    actions   = ["ecs:*"]
-    effect    = "Allow"
-    resources = [
-      "arn:aws:ecs:${var.aws_region}:${local.aws_account_id}:service/${aws_ecs_cluster.cluster.name}/${aws_ecs_service.service.name}",
-      "arn:aws:ecs:${var.aws_region}:${local.aws_account_id}:task/${aws_ecs_cluster.cluster.name}/*"
-    ]
+    actions   = ["ecs:DescribeServices", "ecs:UpdateService"]
+    resources = [aws_ecs_service.service.id]
+  }
+}
+
+data "aws_iam_policy_document" "watchdog-service-policy-document" {
+  statement {
+    actions   = ["ecs:UpdateService"]
+    resources = [aws_ecs_service.service.id]
+  }
+
+  statement {
+    actions   = ["ecs:DescribeTasks"]
+    resources = ["arn:aws:ecs:${var.aws_region}:${local.aws_account_id}:task/${aws_ecs_cluster.cluster.name}/*"]
   }
 
   statement {
     actions   = ["ec2:DescribeNetworkInterfaces"]
     effect    = "Allow"
     resources = ["*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = [var.aws_region]
+    }
   }
 }
 

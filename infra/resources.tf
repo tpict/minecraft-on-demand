@@ -21,6 +21,17 @@ resource "aws_cloudwatch_log_resource_policy" "query-log-resource-policy" {
 }
 
 resource "aws_cloudwatch_log_subscription_filter" "query-log-subscription-filter" {
+  depends_on = [
+    aws_lambda_permission.query-log-lambda-permission,
+    aws_iam_role_policy_attachment.autoscaler-lambda-cluster-policy-attachment,
+    aws_iam_role_policy_attachment.task-definition-role-service-policy-attachment,
+    aws_iam_role_policy_attachment.task-definition-role-file-system-policy-attachment,
+    aws_iam_role_policy_attachment.task-definition-role-hosted-zone-policy-attachment,
+    aws_iam_role_policy_attachment.task-definition-role-server-notifications-policy-attachment,
+    aws_iam_role_policy_attachment.task-execution-policy-attachment,
+    aws_route53_record.hosted-zone-a-record,
+  ]
+
   destination_arn = aws_lambda_function.autoscaler-lambda.arn
   filter_pattern  = local.subdomain
   log_group_name  = aws_cloudwatch_log_group.query-log-group.name
@@ -43,6 +54,11 @@ resource "aws_ecs_cluster_capacity_providers" "cluster-capacity-provider" {
 }
 
 resource "aws_ecs_service" "service" {
+  depends_on = [
+    aws_ecs_cluster_capacity_providers.cluster-capacity-provider,
+    aws_efs_mount_target.file-system-mount-target,
+  ]
+
   cluster         = aws_ecs_cluster.cluster.id
   desired_count   = 0
   name            = local.ecs_service_name
@@ -203,9 +219,14 @@ resource "aws_efs_mount_target" "file-system-mount-target" {
   subnet_id       = module.vpc.isolated_subnet_ids[count.index]
 }
 
-resource "aws_iam_policy" "service-policy" {
-  name_prefix = "mod-service-policy-"
-  policy      = data.aws_iam_policy_document.service-policy-document.json
+resource "aws_iam_policy" "autoscaler-service-policy" {
+  name_prefix = "mod-autoscaler-service-"
+  policy      = data.aws_iam_policy_document.autoscaler-service-policy-document.json
+}
+
+resource "aws_iam_policy" "watchdog-service-policy" {
+  name_prefix = "mod-watchdog-service-"
+  policy      = data.aws_iam_policy_document.watchdog-service-policy-document.json
 }
 
 resource "aws_iam_policy" "file-system-policy" {
@@ -246,13 +267,13 @@ resource "aws_iam_role_policy_attachment" "autoscaler-lambda-basic-execution-pol
 }
 
 resource "aws_iam_role_policy_attachment" "autoscaler-lambda-cluster-policy-attachment" {
-  policy_arn = aws_iam_policy.service-policy.arn
+  policy_arn = aws_iam_policy.autoscaler-service-policy.arn
   provider   = aws.us-east-1
   role       = aws_iam_role.autoscaler-lambda-role.name
 }
 
 resource "aws_iam_role_policy_attachment" "task-definition-role-service-policy-attachment" {
-  policy_arn = aws_iam_policy.service-policy.arn
+  policy_arn = aws_iam_policy.watchdog-service-policy.arn
   role       = aws_iam_role.task-definition-role.name
 }
 
@@ -303,6 +324,8 @@ resource "aws_lambda_permission" "query-log-lambda-permission" {
 }
 
 resource "aws_route53_query_log" "query-log" {
+  depends_on = [aws_cloudwatch_log_resource_policy.query-log-resource-policy]
+
   cloudwatch_log_group_arn = aws_cloudwatch_log_group.query-log-group.arn
   provider                 = aws.us-east-1
   zone_id                  = aws_route53_zone.hosted-zone.zone_id
