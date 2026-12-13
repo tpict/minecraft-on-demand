@@ -90,10 +90,12 @@ resource "aws_ecs_service" "service" {
 resource "aws_ecs_task_definition" "task-definition" {
   container_definitions = jsonencode([
     {
-      environment      = local.server_environment_variables
+      environment = [
+        for name, value in local.server_environment_variables : { name = name, value = value }
+      ]
       essential        = false
       stopTimeout      = 120
-      image            = local.minecraft_server_config["image"]
+      image            = var.minecraft_image
       logConfiguration = var.server_debug ? {
         logDriver = "awslogs"
         options   = {
@@ -112,9 +114,8 @@ resource "aws_ecs_task_definition" "task-definition" {
       name         = local.minecraft_server_container_name
       portMappings = [
         {
-          containerPort = local.minecraft_server_config["port"]
-          hostPort      = local.minecraft_server_config["port"]
-          protocol      = local.minecraft_server_config["protocol"]
+          containerPort = local.minecraft_port
+          protocol      = "tcp"
         }
       ]
     },
@@ -127,10 +128,6 @@ resource "aws_ecs_task_definition" "task-definition" {
         { name = "STARTUPMIN", value = tostring(var.server_startup_time) },
         { name = "SHUTDOWNMIN", value = tostring(var.server_shutdown_time) },
         { name = "SNSTOPIC", value = aws_sns_topic.server-notifications.arn },
-        { name = "TWILIOFROM", value = "" },
-        { name = "TWILIOTO", value = "" },
-        { name = "TWILIOAID", value = "" },
-        { name = "TWILIOAUTH", value = "" },
       ],
       essential        = true
       image            = "doctorray/minecraft-ecsfargate-watchdog"
@@ -387,9 +384,9 @@ resource "aws_security_group" "service-security-group" {
 
   ingress {
     cidr_blocks = ["0.0.0.0/0"]
-    from_port   = local.minecraft_server_config["port"]
-    protocol    = local.minecraft_server_config["protocol"]
-    to_port     = local.minecraft_server_config["port"]
+    from_port   = local.minecraft_port
+    protocol    = "tcp"
+    to_port     = local.minecraft_port
   }
 
   egress {

@@ -16,28 +16,24 @@ variable "fargate_spot_pricing" {
   type        = bool
 }
 
-variable "minecraft_edition" {
-  default = "java"
-  type    = string
-
-  validation {
-    condition     = contains(["java", "bedrock"], var.minecraft_edition)
-    error_message = "Valid values for `minecraft_edition`: `java`, `bedrock`"
-  }
-}
-
-variable "minecraft_image_bedrock" {
-  default = "itzg/minecraft-bedrock-server"
+variable "minecraft_image" {
+  default = "itzg/minecraft-server:java25"
   type    = string
 }
 
-variable "minecraft_image_java" {
-  default = "itzg/minecraft-server"
+variable "minecraft_version" {
+  default = "26.4"
   type    = string
+}
+
+variable "minecraft_memory" {
+  default     = "3G"
+  description = "JVM heap size. Leave room in server_memory for native memory and the watchdog."
+  type        = string
 }
 
 variable "server_debug" {
-  default     = false
+  default     = true
   description = "Setting to `true` enables debug mode, which enables cloudwatch logs for the server containers."
   type        = bool
 }
@@ -49,14 +45,14 @@ variable "server_cpu_units" {
 }
 
 variable "server_environment_variables" {
-  default     = []
-  description = "A list of environment variable keys and values passed on to the server container. e.g. [{ name = ..., value = ... }]"
+  default     = {}
+  description = "Minecraft container environment overrides by name."
   nullable    = false
-  type        = list(map(string))
+  type        = map(string)
 }
 
 variable "server_memory" {
-  default     = 2048
+  default     = 4096
   description = "The amount (in MiB) of memory used by the task running the Minecraft server."
   type        = number
 }
