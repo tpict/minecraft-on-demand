@@ -51,7 +51,7 @@ variable "server_debug" {
 }
 
 variable "server_cpu_units" {
-  default     = 1024
+  default     = 2048
   description = "The number of cpu units used by the task running the Minecraft server."
   type        = number
 }
