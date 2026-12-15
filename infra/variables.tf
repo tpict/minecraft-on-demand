@@ -32,9 +32,15 @@ variable "minecraft_version" {
   type    = string
 }
 
+variable "minecraft_protocol" {
+  description = "Java protocol number shown by lazymc while sleeping (778 for 26.4)."
+  default     = 778
+  type        = number
+}
+
 variable "minecraft_memory" {
   default     = "3G"
-  description = "JVM heap size. Leave room in server_memory for native memory and the watchdog."
+  description = "JVM heap size. Leave room in server_memory for native memory."
   type        = string
 }
 
@@ -71,7 +77,7 @@ variable "server_shutdown_time" {
 
 variable "server_startup_time" {
   default     = 10
-  description = "Number of minutes to wait for a connection after starting before terminating."
+  description = "Minimum minutes to stay online after Minecraft becomes ready."
   type        = number
 }
 
@@ -79,6 +85,26 @@ variable "server_notifications_email_addresses" {
   default     = []
   description = "Email addresses to send server notifications to."
   type        = list(string)
+}
+
+variable "allowed_players" {
+  description = "Case-sensitive Java usernames permitted to wake and join the server."
+  type        = set(string)
+  nullable    = false
+  validation {
+    condition     = length(var.allowed_players) > 0 && alltrue([for name in var.allowed_players : can(regex("^[A-Za-z0-9_]{1,16}$", name))])
+    error_message = "Supply at least one valid Minecraft username."
+  }
+}
+
+variable "proxy_ssh_cidr" {
+  description = "Optional IPv4 admin network for Lightsail SSH. Closed by default."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.proxy_ssh_cidr == null || (can(cidrnetmask(var.proxy_ssh_cidr)) && !can(regex("/0$", var.proxy_ssh_cidr)))
+    error_message = "Provide a restricted IPv4 CIDR."
+  }
 }
 
 variable "subdomain_part" {

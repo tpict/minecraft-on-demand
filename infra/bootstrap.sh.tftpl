@@ -1,0 +1,44 @@
+#!/bin/bash
+set -eu
+export DEBIAN_FRONTEND=noninteractive
+apt-get -o Acquire::Retries=5 update
+apt-get -o Acquire::Retries=5 install -y python3-boto3 socat curl ca-certificates
+sh <<'INSTALL'
+${install}
+INSTALL
+useradd --system --home-dir /opt/lazymc --shell /usr/sbin/nologin lazymc
+install -d /opt/lazymc
+cd /opt/lazymc
+%{ for name, contents in files ~}
+echo '${base64gzip(contents)}' | base64 -d | gzip -d > ${name}
+%{ endfor ~}
+umask 077
+cat >/etc/lazymc.env <<'ENV'
+%{ for key, value in env ~}
+${key}=${value}
+%{ endfor ~}
+ENV
+umask 022
+cat >/etc/systemd/system/lazymc.service <<'UNIT'
+[Unit]
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=lazymc
+EnvironmentFile=/etc/lazymc.env
+WorkingDirectory=/run/lazymc
+RuntimeDirectory=lazymc
+ExecStartPre=/usr/bin/python3 /opt/lazymc/wrapper.py prepare
+ExecStart=/usr/local/bin/lazymc start
+Restart=always
+RestartSec=15
+TimeoutStopSec=200
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now lazymc

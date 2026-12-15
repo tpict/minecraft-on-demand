@@ -6,6 +6,8 @@
 def refresh_reads: [
   "iam:ListPolicies", "iam:GetPolicy", "iam:GetPolicyVersion",
   "iam:GetRole", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies",
+  "iam:GetUser", "iam:GetUserPolicy", "iam:ListAccessKeys",
+  "lightsail:GetStaticIp", "lightsail:GetInstance", "lightsail:GetInstancePortStates",
   "ec2:DescribeVpcs", "ec2:DescribeVpcAttribute", "ec2:DescribeSubnets",
   "ec2:DescribeInternetGateways", "ec2:DescribeRouteTables", "ec2:DescribeSecurityGroups",
   "ecs:DescribeClusters", "ecs:DescribeServices", "ecs:ListTagsForResource",
@@ -21,18 +23,11 @@ def refresh_reads: [
 # Pike supplies the actions; infra/resources.tf defines the allowed pairings.
 # Terraform appends generated suffixes to the role and policy name prefixes.
 def project_roles($arn): [
-  {role: "autoscaler", service: "lambda", policies: [
-    "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
-    "\($arn):policy/mod-autoscaler-service-*"
-  ]},
   {role: "task-execution", service: "ecs-tasks", policies: [
     "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
   ]},
   {role: "task-definition", service: "ecs-tasks", policies: [
-    "\($arn):policy/mod-watchdog-service-*",
-    "\($arn):policy/mod-file-system-policy-*",
-    "\($arn):policy/mod-hosted-zone-policy-*",
-    "\($arn):policy/mod-server-notifications-policy-*"
+    "\($arn):policy/mod-file-system-policy-*"
   ]}
 ];
 
@@ -67,7 +62,25 @@ def allow_public_routes:
     Condition: {StringLike: {"ec2:ResourceTag/Name": "mod-public-route-table-*"}}
   }];
 
-if $mode == "apply" then .apply | scope_roles | allow_public_routes
+# Never grant the deployer access-key creation or policy changes on other users.
+def scope_proxy:
+  def proxy_action: test("^iam:.*(AccessKeys?|User|UserPolicy)$"; "i");
+  .Statement |= [ .[] as $s |
+    ($s | .Action |= map(select(proxy_action | not)) | select(.Action != [])),
+    ($s | .Action |= map(select(proxy_action)) | select(.Action != [])
+        | del(.Sid) | .Resource = ["arn:aws:iam::\($account):user/mod-proxy-*"])
+  ];
+
+# Pike omits the polling call used by the AWS provider's Lightsail waiter.
+def allow_lightsail_wait:
+  .Statement += [{
+    Sid: "WaitForLightsailOperations",
+    Effect: "Allow",
+    Action: ["lightsail:GetOperation"],
+    Resource: ["*"]
+  }];
+
+if $mode == "apply" then .apply | scope_roles | scope_proxy | allow_public_routes | allow_lightsail_wait
 else
   [.plan.Statement[].Action[] | ascii_downcase] as $existing
   | (refresh_reads - $existing) as $extra

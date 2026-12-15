@@ -6,8 +6,15 @@ locals {
     TYPE        = "VANILLA"
     VERSION     = var.minecraft_version
     MEMORY      = var.minecraft_memory
-    ENABLE_RCON = "TRUE"
-  }, var.server_environment_variables)
+    ENABLE_RCON = "FALSE"
+    }, var.server_environment_variables, {
+    ONLINE_MODE             = "TRUE"
+    ENABLE_WHITELIST        = "TRUE"
+    ENFORCE_WHITELIST       = "TRUE"
+    WHITELIST               = join(",", sort(tolist(var.allowed_players)))
+    EXISTING_WHITELIST_FILE = "SYNCHRONIZE"
+    ENABLE_STATUS           = "TRUE"
+  })
 
   ecs_cluster_name = random_id.cluster-name.dec
   ecs_service_name = random_id.service-name.dec
@@ -25,6 +32,4 @@ locals {
   tags = merge(var.tags, {
     "project-id" = local.subdomain
   })
-
-  watchdog_server_container_name = "watchdog-server"
 }

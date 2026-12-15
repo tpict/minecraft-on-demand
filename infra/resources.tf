@@ -1,42 +1,6 @@
-resource "aws_cloudwatch_log_group" "query-log-group" {
-  name_prefix       = "mod-query-logs-"
-  retention_in_days = 3
-  provider          = aws.us-east-1
-}
-
 resource "aws_cloudwatch_log_group" "server-log-group" {
   name_prefix       = "mod-server-logs-"
   retention_in_days = 3
-}
-
-resource "aws_cloudwatch_log_group" "watchdog-log-group" {
-  name_prefix       = "mod-watchdog-logs-"
-  retention_in_days = 3
-}
-
-resource "aws_cloudwatch_log_resource_policy" "query-log-resource-policy" {
-  policy_document = data.aws_iam_policy_document.query-log-group-policy-document.json
-  policy_name     = random_id.query-log-resource-policy-name.dec
-  provider        = aws.us-east-1
-}
-
-resource "aws_cloudwatch_log_subscription_filter" "query-log-subscription-filter" {
-  depends_on = [
-    aws_lambda_permission.query-log-lambda-permission,
-    aws_iam_role_policy_attachment.autoscaler-lambda-cluster-policy-attachment,
-    aws_iam_role_policy_attachment.task-definition-role-service-policy-attachment,
-    aws_iam_role_policy_attachment.task-definition-role-file-system-policy-attachment,
-    aws_iam_role_policy_attachment.task-definition-role-hosted-zone-policy-attachment,
-    aws_iam_role_policy_attachment.task-definition-role-server-notifications-policy-attachment,
-    aws_iam_role_policy_attachment.task-execution-policy-attachment,
-    aws_route53_record.hosted-zone-a-record,
-  ]
-
-  destination_arn = aws_lambda_function.autoscaler-lambda.arn
-  filter_pattern  = jsonencode(local.subdomain)
-  log_group_name  = aws_cloudwatch_log_group.query-log-group.name
-  name            = random_id.query-log-subscription-filter-name.dec
-  provider        = aws.us-east-1
 }
 
 resource "aws_ecs_cluster" "cluster" {
@@ -70,7 +34,7 @@ resource "aws_ecs_service" "service" {
   deployment_maximum_percent         = 100
 
   lifecycle {
-    # Lambda and the watchdog control scaling after creation.
+    # The lazymc wrapper controls scaling after creation.
     ignore_changes = [desired_count]
   }
 
@@ -93,12 +57,12 @@ resource "aws_ecs_task_definition" "task-definition" {
       environment = [
         for name, value in local.server_environment_variables : { name = name, value = value }
       ]
-      essential        = false
-      stopTimeout      = 120
-      image            = var.minecraft_image
+      essential   = true
+      stopTimeout = 120
+      image       = var.minecraft_image
       logConfiguration = var.server_debug ? {
         logDriver = "awslogs"
-        options   = {
+        options = {
           "awslogs-group"         = aws_cloudwatch_log_group.server-log-group.name
           "awslogs-region"        = var.aws_region
           "awslogs-stream-prefix" = local.minecraft_server_container_name
@@ -111,35 +75,13 @@ resource "aws_ecs_task_definition" "task-definition" {
           sourceVolume  = local.ecs_volume_name,
         }
       ]
-      name         = local.minecraft_server_container_name
+      name = local.minecraft_server_container_name
       portMappings = [
         {
           containerPort = local.minecraft_port
           protocol      = "tcp"
         }
       ]
-    },
-    {
-      environment = [
-        { name = "CLUSTER", value = local.ecs_cluster_name },
-        { name = "SERVICE", value = local.ecs_service_name },
-        { name = "DNSZONE", value = aws_route53_zone.hosted-zone.id },
-        { name = "SERVERNAME", value = local.subdomain },
-        { name = "STARTUPMIN", value = tostring(var.server_startup_time) },
-        { name = "SHUTDOWNMIN", value = tostring(var.server_shutdown_time) },
-        { name = "SNSTOPIC", value = aws_sns_topic.server-notifications.arn },
-      ],
-      essential        = true
-      image            = "doctorray/minecraft-ecsfargate-watchdog"
-      logConfiguration = var.server_debug ? {
-        logDriver = "awslogs"
-        options   = {
-          "awslogs-group"         = aws_cloudwatch_log_group.watchdog-log-group.name
-          "awslogs-region"        = var.aws_region
-          "awslogs-stream-prefix" = local.watchdog_server_container_name
-        }
-      } : null
-      name = local.watchdog_server_container_name
     }
   ])
 
@@ -216,35 +158,9 @@ resource "aws_efs_mount_target" "file-system-mount-target" {
   subnet_id       = module.vpc.isolated_subnet_ids[count.index]
 }
 
-resource "aws_iam_policy" "autoscaler-service-policy" {
-  name_prefix = "mod-autoscaler-service-"
-  policy      = data.aws_iam_policy_document.autoscaler-service-policy-document.json
-}
-
-resource "aws_iam_policy" "watchdog-service-policy" {
-  name_prefix = "mod-watchdog-service-"
-  policy      = data.aws_iam_policy_document.watchdog-service-policy-document.json
-}
-
 resource "aws_iam_policy" "file-system-policy" {
   name_prefix = "mod-file-system-policy-"
   policy      = data.aws_iam_policy_document.file-system-policy-document.json
-}
-
-resource "aws_iam_policy" "hosted-zone-policy" {
-  name_prefix = "mod-hosted-zone-policy-"
-  policy      = data.aws_iam_policy_document.hosted-zone-policy-document.json
-}
-
-resource "aws_iam_policy" "server-notifications-policy" {
-  name_prefix = "mod-server-notifications-policy-"
-  policy      = data.aws_iam_policy_document.server-notifications-policy-document.json
-}
-
-resource "aws_iam_role" "autoscaler-lambda-role" {
-  assume_role_policy = data.aws_iam_policy_document.autoscaler-lambda-policy-document.json
-  name_prefix        = "mod-autoscaler-role-"
-  provider           = aws.us-east-1
 }
 
 resource "aws_iam_role" "task-definition-role" {
@@ -257,35 +173,8 @@ resource "aws_iam_role" "task-execution-role" {
   name_prefix        = "mod-task-execution-role-"
 }
 
-resource "aws_iam_role_policy_attachment" "autoscaler-lambda-basic-execution-policy-attachment" {
-  policy_arn = data.aws_iam_policy.autoscaler-lambda-basic-execution-policy.arn
-  provider   = aws.us-east-1
-  role       = aws_iam_role.autoscaler-lambda-role.name
-}
-
-resource "aws_iam_role_policy_attachment" "autoscaler-lambda-cluster-policy-attachment" {
-  policy_arn = aws_iam_policy.autoscaler-service-policy.arn
-  provider   = aws.us-east-1
-  role       = aws_iam_role.autoscaler-lambda-role.name
-}
-
-resource "aws_iam_role_policy_attachment" "task-definition-role-service-policy-attachment" {
-  policy_arn = aws_iam_policy.watchdog-service-policy.arn
-  role       = aws_iam_role.task-definition-role.name
-}
-
 resource "aws_iam_role_policy_attachment" "task-definition-role-file-system-policy-attachment" {
   policy_arn = aws_iam_policy.file-system-policy.arn
-  role       = aws_iam_role.task-definition-role.name
-}
-
-resource "aws_iam_role_policy_attachment" "task-definition-role-hosted-zone-policy-attachment" {
-  policy_arn = aws_iam_policy.hosted-zone-policy.arn
-  role       = aws_iam_role.task-definition-role.name
-}
-
-resource "aws_iam_role_policy_attachment" "task-definition-role-server-notifications-policy-attachment" {
-  policy_arn = aws_iam_policy.server-notifications-policy.arn
   role       = aws_iam_role.task-definition-role.name
 }
 
@@ -294,55 +183,15 @@ resource "aws_iam_role_policy_attachment" "task-execution-policy-attachment" {
   role       = aws_iam_role.task-execution-role.name
 }
 
-resource "aws_lambda_function" "autoscaler-lambda" {
-  filename         = data.archive_file.autoscaler-lambda.output_path
-  function_name    = random_id.autoscaler-lambda-name.dec
-  handler          = "autoscaler.handler"
-  provider         = aws.us-east-1
-  role             = aws_iam_role.autoscaler-lambda-role.arn
-  runtime          = "python3.13"
-  source_code_hash = data.archive_file.autoscaler-lambda.output_base64sha256
-
-  environment {
-    variables = {
-      CLUSTER = local.ecs_cluster_name
-      REGION  = var.aws_region
-      SERVICE = local.ecs_service_name
-    }
-  }
-}
-
-resource "aws_lambda_permission" "query-log-lambda-permission" {
-  action        = "lambda:InvokeFunction"
-  function_name = aws_lambda_function.autoscaler-lambda.function_name
-  principal     = "logs.amazonaws.com"
-  source_arn    = "${aws_cloudwatch_log_group.query-log-group.arn}:*"
-  provider      = aws.us-east-1
-}
-
-resource "aws_route53_query_log" "query-log" {
-  depends_on = [aws_cloudwatch_log_resource_policy.query-log-resource-policy]
-
-  cloudwatch_log_group_arn = aws_cloudwatch_log_group.query-log-group.arn
-  provider                 = aws.us-east-1
-  zone_id                  = aws_route53_zone.hosted-zone.zone_id
-}
-
-// dummy record, to be changed whenever the container launches
-// which is why changes to the `records` property are ignored
 resource "aws_route53_record" "hosted-zone-a-record" {
-  name     = local.subdomain
-  provider = aws.us-east-1
-  records  = ["192.168.1.1"]
-  ttl      = 30
-  type     = "A"
-  zone_id  = aws_route53_zone.hosted-zone.zone_id
+  depends_on = [aws_lightsail_static_ip_attachment.proxy]
+  name       = local.subdomain
+  provider   = aws.us-east-1
+  records    = [aws_lightsail_static_ip.proxy.ip_address]
+  ttl        = 30
+  type       = "A"
+  zone_id    = aws_route53_zone.hosted-zone.zone_id
 
-  lifecycle {
-    ignore_changes = [
-      records
-    ]
-  }
 }
 
 resource "aws_route53_record" "root-hosted-zone-ns-record" {
@@ -384,7 +233,7 @@ resource "aws_security_group" "service-security-group" {
   name_prefix = "mod-service-security-group-"
 
   ingress {
-    cidr_blocks = ["0.0.0.0/0"]
+    cidr_blocks = [local.proxy_cidr]
     from_port   = local.minecraft_port
     protocol    = "tcp"
     to_port     = local.minecraft_port
@@ -405,21 +254,11 @@ resource "aws_sns_topic" "server-notifications" {
   display_name = "MOD Server Notifications"
 }
 
-resource "aws_sns_topic_policy" "server-notifications-topic-policy" {
-  arn    = aws_sns_topic.server-notifications.arn
-  policy = data.aws_iam_policy_document.server-notifications-topic-policy-document.json
-}
-
 resource "aws_sns_topic_subscription" "server-notifications-email-subscription" {
   count     = length(var.server_notifications_email_addresses)
   endpoint  = var.server_notifications_email_addresses[count.index]
   protocol  = "email"
   topic_arn = aws_sns_topic.server-notifications.arn
-}
-
-resource "random_id" "autoscaler-lambda-name" {
-  byte_length = 5
-  prefix      = "mod-autoscaler-"
 }
 
 resource "random_id" "cluster-name" {
@@ -435,16 +274,6 @@ resource "random_id" "file-system-name" {
 resource "random_id" "file-system-access-point-name" {
   byte_length = 5
   prefix      = "mod-file-system-access-point-"
-}
-
-resource "random_id" "query-log-resource-policy-name" {
-  byte_length = 5
-  prefix      = "mod-query-log-resource-policy-"
-}
-
-resource "random_id" "query-log-subscription-filter-name" {
-  byte_length = 5
-  prefix      = "mod-query-log-sub-filter-"
 }
 
 resource "random_id" "service-name" {
