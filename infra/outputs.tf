@@ -1,3 +1,13 @@
+output "mc" {
+  description = "ECS Exec target for the Minecraft console and operator policy."
+  value = {
+    region    = var.aws_region
+    cluster   = aws_ecs_cluster.cluster.arn
+    service   = local.ecs_service_name
+    container = local.minecraft_server_container_name
+  }
+}
+
 output "minecraft_dns_delegation" {
   description = "For external DNS, add these NS records at the parent DNS provider."
   value = {

@@ -27,7 +27,8 @@ def project_roles($arn): [
     "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
   ]},
   {role: "task-definition", service: "ecs-tasks", policies: [
-    "\($arn):policy/mod-file-system-policy-*"
+    "\($arn):policy/mod-file-system-policy-*",
+    "\($arn):policy/mod-ecs-exec-*"
   ]}
 ];
 

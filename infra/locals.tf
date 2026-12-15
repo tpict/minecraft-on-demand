@@ -6,7 +6,7 @@ locals {
     TYPE        = "VANILLA"
     VERSION     = var.minecraft_version
     MEMORY      = var.minecraft_memory
-    ENABLE_RCON = "FALSE"
+    ENABLE_RCON = "TRUE"
     }, var.server_environment_variables, {
     ONLINE_MODE             = "TRUE"
     ENABLE_WHITELIST        = "TRUE"

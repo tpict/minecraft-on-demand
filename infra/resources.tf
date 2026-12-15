@@ -21,13 +21,15 @@ resource "aws_ecs_service" "service" {
   depends_on = [
     aws_ecs_cluster_capacity_providers.cluster-capacity-provider,
     aws_efs_mount_target.file-system-mount-target,
+    aws_iam_role_policy_attachment.exec,
   ]
 
-  cluster         = aws_ecs_cluster.cluster.id
-  desired_count   = 0
-  name            = local.ecs_service_name
-  propagate_tags  = "TASK_DEFINITION"
-  task_definition = aws_ecs_task_definition.task-definition.arn
+  enable_execute_command = true
+  cluster                = aws_ecs_cluster.cluster.id
+  desired_count          = 0
+  name                   = local.ecs_service_name
+  propagate_tags         = "TASK_DEFINITION"
+  task_definition        = aws_ecs_task_definition.task-definition.arn
 
   # Stop the current world writer before starting its replacement.
   deployment_minimum_healthy_percent = 0
@@ -57,9 +59,10 @@ resource "aws_ecs_task_definition" "task-definition" {
       environment = [
         for name, value in local.server_environment_variables : { name = name, value = value }
       ]
-      essential   = true
-      stopTimeout = 120
-      image       = var.minecraft_image
+      essential       = true
+      linuxParameters = { initProcessEnabled = true }
+      stopTimeout     = 120
+      image           = var.minecraft_image
       logConfiguration = var.server_debug ? {
         logDriver = "awslogs"
         options = {
@@ -175,6 +178,26 @@ resource "aws_iam_role" "task-execution-role" {
 
 resource "aws_iam_role_policy_attachment" "task-definition-role-file-system-policy-attachment" {
   policy_arn = aws_iam_policy.file-system-policy.arn
+  role       = aws_iam_role.task-definition-role.name
+}
+
+resource "aws_iam_policy" "exec" {
+  name_prefix = "mod-ecs-exec-"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = [
+        "ssmmessages:CreateControlChannel", "ssmmessages:CreateDataChannel",
+        "ssmmessages:OpenControlChannel", "ssmmessages:OpenDataChannel"
+      ]
+      Resource = "*"
+    }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "exec" {
+  policy_arn = aws_iam_policy.exec.arn
   role       = aws_iam_role.task-definition-role.name
 }
 
