@@ -2,10 +2,10 @@
 # Terraform external data source. Also usable directly: bash proxy/build.sh owner/repo branch
 set -euo pipefail
 cd "$(dirname "$0")"
-repository=${1-timvisee/lazymc}
+repository=${1-tpict/lazymc}
 [[ $repository =~ ^[a-zA-Z0-9-]+/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$ ]] || { echo 'Expected GitHub owner/repo' >&2; exit 1; }
 repo="https://github.com/$repository.git"
-ref="refs/heads/${2-master}"
+ref="refs/heads/${2-with-stop-and-transfer}"
 git check-ref-format "$ref" || { echo "Invalid branch: $ref" >&2; exit 1; }
 commit=$(git ls-remote --refs "$repo" "$ref" | awk -v ref="$ref" '$2 == ref {print $1}')
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "Cannot resolve $ref in $repository" >&2; exit 1; }

@@ -1,16 +1,8 @@
-"""Run as lazymc's child: one local process owns one EC2 session."""
-import fcntl
-import json
+"""Short-lived EC2 hooks for lazymc."""
 import logging
 import os
 from pathlib import Path
-import re
-import shutil
-import signal
-import socket
-import subprocess
 import sys
-import threading
 import time
 
 import boto3
@@ -18,134 +10,73 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 
-AWS_ERRORS = (BotoCoreError, ClientError)
-STOP = threading.Event()
-INSTANCE = os.environ['INSTANCE_ID']
+RUNTIME = Path(os.environ['RUNTIME_DIRECTORY'])
+AWS = Config(connect_timeout=3, read_timeout=5, retries={'total_max_attempts': 3, 'mode': 'standard'})
+WAIT = {'Delay': 3, 'MaxAttempts': 60}
+host = boto3.resource('ec2', config=AWS).Instance(os.environ['INSTANCE_ID'])
 
 
-def client(name):
-    return boto3.client(name, config=Config(connect_timeout=3, read_timeout=5,
-                                            retries={'total_max_attempts': 3}))
-
-
-def describe(ec2):
-    result = ec2.describe_instances(InstanceIds=[INSTANCE])
-    host = result['Reservations'][0]['Instances'][0]
-    return host['State']['Name'], host.get('PublicIpAddress')
+def backend(ip=None):
+    ## Keep the inode systemd bind-mounts as /etc/hosts for lazymc.
+    hosts = '127.0.0.1 localhost\n::1 localhost\n'
+    if ip:
+        hosts += f'{ip} minecraft-backend.invalid\n'
+    (RUNTIME / 'hosts').write_text(hosts)
 
 
 def prepare():
-    source = Path(__file__).resolve().parent
-    users = json.loads((source / 'whitelist.json').read_text())
-    if not users or not all(re.fullmatch(r'[A-Za-z0-9_]{1,16}', u['name']) for u in users):
-        raise ValueError('Invalid allowlist')
-    for name in ('server.properties', 'whitelist.json', 'wrapper.py'):
-        shutil.copyfile(source / name, name)
-    config = (source / 'lazymc.toml').read_text()
-    # Resume supervision if Lightsail rebooted during a running session.
-    if describe(client('ec2'))[0] in ('pending', 'running'):
+    backend()
+    config = Path(__file__).with_name('lazymc.toml').read_text()
+    if host.state['Name'] in ('pending', 'running'):
         config = config.replace('wake_on_start = false', 'wake_on_start = true')
-    Path('lazymc.toml').write_text(config)
-
-
-def ready(ip):
-    # Java status handshake and request. A listening Docker port alone is not enough.
-    try:
-        with socket.create_connection((ip, 25565), timeout=3) as conn:
-            conn.sendall(b'\x10\x00\x8a\x06\x09localhost\x63\xdd\x01\x01\x00')
-            return b'{' in conn.recv(64)
-    except OSError:
-        return False
+    (RUNTIME / 'lazymc.toml').write_text(config)
 
 
 def notify(message):
     try:
-        client('sns').publish(TopicArn=os.environ['TOPIC'], Message=message)
-    except AWS_ERRORS:
+        boto3.client('sns', config=AWS).publish(TopicArn=os.environ['TOPIC'], Message=message)
+    except (BotoCoreError, ClientError):
         logging.exception('Notification failed')
 
 
-def shutdown(ec2):
-    ## Leave 30 seconds before lazymc's 180-second stop limit.
-    deadline = time.monotonic() + 150
-    while time.monotonic() < deadline:
+def stop():
+    ## Leave room for the final AWS request before lazymc's 180-second timeout.
+    deadline = time.monotonic() + 140
+    while True:
         try:
-            if describe(ec2)[0] in ('stopping', 'stopped', 'terminated', 'shutting-down'):
-                return
-            ec2.stop_instances(InstanceIds=[INSTANCE])
-            notify('Minecraft stopping')
-            return
-        except AWS_ERRORS:
+            host.stop()
+            break
+        except (BotoCoreError, ClientError):
+            if time.monotonic() >= deadline:
+                notify('Minecraft shutdown failed; check EC2 immediately')
+                raise
             logging.exception('Shutdown failed; retrying')
             time.sleep(5)
-    notify('Minecraft shutdown failed; check EC2 immediately')
-    raise RuntimeError('Unable to stop EC2')
+    backend()
+    notify('Minecraft stopping')
 
 
-def supervise(ec2):
-    relay = address = None
-    started = False
-    ## Start cleanup before lazymc gives up at 600 seconds.
-    deadline = time.monotonic() + 570
+def start():
+    if host.state['Name'] == 'stopping':
+        host.wait_until_stopped(WaiterConfig=WAIT)
+        host.reload()
     try:
-        while not STOP.is_set():
-            if deadline and time.monotonic() >= deadline:
-                logging.error('Minecraft readiness timed out')
-                break
-            try:
-                state, ip = describe(ec2)
-                ## Wait out a previous session's shutdown. Never undo a stop during this session.
-                if state in ('stopping', 'stopped') and started:
-                    break
-                if state == 'stopped':
-                    ec2.start_instances(InstanceIds=[INSTANCE])
-                    started = True
-                    notify('Minecraft starting')
-                elif state in ('pending', 'running'):
-                    started = True
-                elif state != 'stopping':
-                    raise RuntimeError(f'Unexpected EC2 state: {state}')
-                if state != 'running':
-                    ip = None
-            except AWS_ERRORS:
-                logging.exception('EC2 wake/discovery failed; retrying')
-                STOP.wait(10)
-                continue
-            ## EC2 can assign a different public IP each time the host starts.
-            if relay and (ip != address or relay.poll() is not None):
-                relay.terminate()
-                relay.wait()
-                relay = None
-                deadline = time.monotonic() + 570
-            if ip and not relay and ready(ip):
-                address = ip
-                relay = subprocess.Popen([
-                    'socat', 'TCP4-LISTEN:25566,bind=127.0.0.1,reuseaddr,fork',
-                    f'TCP4:{ip}:25565,connect-timeout=5',
-                ])
-                deadline = None
-            STOP.wait(30 if relay else 3)
-    finally:
-        ## A failed startup still costs money until EC2 stops.
-        shutdown(ec2)
-        if relay:
-            relay.terminate()
-            relay.wait()
-
-
-def run():
-    signal.signal(signal.SIGTERM, lambda *_: STOP.set())
-    ## Simultaneous logins must not start two processes that can each stop the host.
-    with open('session.lock', 'w') as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return
-        supervise(client('ec2'))
+        if host.state['Name'] == 'stopped':
+            host.start()
+            notify('Minecraft starting')
+        host.wait_until_running(WaiterConfig=WAIT)
+        for _ in range(10):
+            host.reload()
+            if host.public_ip_address:
+                backend(host.public_ip_address)
+                return
+            time.sleep(3)
+        raise TimeoutError('No public EC2 address')
+    except Exception:
+        ## A failed start command bypasses lazymc's readiness timeout.
+        stop()
+        raise
 
 
 if __name__ == '__main__':
-    if sys.argv[1] == 'prepare':
-        prepare(*sys.argv[2:])
-    elif sys.argv[1] == 'run':
-        run()
+    {'prepare': prepare, 'start': start, 'stop': stop}[sys.argv[1]]()

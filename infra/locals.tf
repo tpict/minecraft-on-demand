@@ -16,6 +16,7 @@ locals {
     WHITELIST               = join(",", sort(tolist(var.allowed_players)))
     EXISTING_WHITELIST_FILE = "SYNCHRONIZE"
     ENABLE_STATUS           = "TRUE"
+    ACCEPTS_TRANSFERS       = "TRUE"
   })
 
   minecraft_port = 25565

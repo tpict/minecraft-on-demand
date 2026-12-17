@@ -1,25 +1,39 @@
-"""Container smoke test: real lazymc + wrapper + socat, simulated AWS, live Java server."""
+"""Container smoke test: real lazymc + wrapper, simulated AWS, live Java server."""
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import socket
-import shutil
 import subprocess
 import sys
 import time
 import tempfile
 
 
-def request(login=None):
-    def frame(data):
-        return bytes([len(data)]) + data
+def frame(data):
+    return bytes([len(data)]) + data
 
-    handshake = b'\x00\x8a\x06\x09localhost\x63\xdd'  # Java 26.4 protocol 778
+
+def request(login=None, protocol=b'\x8a\x06', transfer=False, reconnect=False):
+    handshake = b'\x00' + protocol + b'\x09localhost\x63\xdd'
     msg = frame(handshake + b'\x01') + frame(b'\x00') if login is None else (
-        frame(handshake + b'\x02') + frame(b'\x00' + frame(login) + bytes(16)))
+        frame(handshake + (b'\x03' if reconnect else b'\x02')) + frame(b'\x00' + frame(login) + bytes(16)))
     with socket.create_connection(('127.0.0.1', 25565), timeout=4) as conn:
         conn.sendall(msg)
-        return conn.recv(4096)
+        if not transfer:
+            return conn.recv(4096)
+        conn.settimeout(25)
+        with conn.makefile('rb') as stream:
+            # These login/configuration packets all have single-byte lengths.
+            def packet():
+                return stream.read(ord(stream.read(1)))
+
+            assert packet()[0] == 2  # Login success
+            conn.sendall(frame(b'\x03'))  # Login acknowledged
+            while True:
+                data = packet()
+                if data[0] != 4:
+                    return data
+                conn.sendall(frame(data))  # Keep alive
 
 
 def wait_for(predicate):
@@ -61,49 +75,61 @@ class FakeAWS:
         with counts.open('a') as f:
             f.write('0')
 
-    def publish(self, **kwargs):
-        pass
-
-
 if __name__ == '__main__':
+    if not Path('/.dockerenv').exists():
+        raise RuntimeError('Run the smoke test inside Docker')
+    if not sys.argv[1:]:
+        runtime = tempfile.TemporaryDirectory()
+        os.environ.update(RUNTIME_DIRECTORY=runtime.name, INSTANCE_ID='test', AWS_DEFAULT_REGION='us-east-1',
+                          AWS_ACCESS_KEY_ID='test', AWS_SECRET_ACCESS_KEY='test')
+    import wrapper
+    # Exercise boto3's real resource and waiters, substituting only the API calls.
+    aws = FakeAWS()
+    ec2 = wrapper.host.meta.client
+    ec2.describe_instances = aws.describe_instances
+    ec2.start_instances = aws.start_instances
+    ec2.stop_instances = aws.stop_instances
+    wrapper.notify = print
     if sys.argv[1:]:
-        import wrapper
-        wrapper.client = lambda name: FakeAWS()
-        wrapper.run()
+        {'start': wrapper.start, 'stop': wrapper.stop}[sys.argv[1]]()
         sys.exit()
 
-    os.environ.update(INSTANCE_ID='test', TOPIC='test')
-    source = Path.cwd()
     config = Path('lazymc.toml.tftpl').read_text().replace('wrapper.py', 'smoke.py')
+    config = config.replace('/opt/lazymc', str(Path.cwd()))
     config = config.replace('${idle}', '6').replace('${minimum}', '1')
     config = config.replace('${jsonencode(version)}', '"26.4"').replace('${protocol}', '778')
+    config = config.replace('${jsonencode(target)}', '"mc.example.org:25565"')
     Path('lazymc.toml').write_text(config)
     Path('server.properties').write_text('white-list=true')
     Path('whitelist.json').write_text('[{"name":"Notch"}]')
-    import wrapper
-    wrapper.client = lambda name: FakeAWS()
-    runtime = tempfile.TemporaryDirectory()
-    os.chdir(runtime.name)
+    # Emulate the service's private hosts mount in the disposable container.
+    hosts = wrapper.RUNTIME / 'hosts'
+    hosts.symlink_to('/etc/hosts')
     counts.touch()
     Path('state').write_text('running')
     wrapper.prepare()
-    assert 'wake_on_start = true' in Path('lazymc.toml').read_text()
+    assert 'wake_on_start = true' in (wrapper.RUNTIME / 'lazymc.toml').read_text()
     Path('state').write_text('stopped')
+    wrapper.host.reload()
     wrapper.prepare()
-    shutil.copyfile(source / 'smoke.py', 'smoke.py')
-    proxy = subprocess.Popen(['/usr/local/bin/lazymc', 'start'])
+    proxy = subprocess.Popen(['/usr/local/bin/lazymc', 'start'], cwd=wrapper.RUNTIME)
     try:
         wait_for(lambda: b'sleeping' in request())
         assert b'white-listed' in request(b'Stranger')
         assert not counts.read_text()
         Path('state').write_text('stopping')
         with ThreadPoolExecutor(2) as pool:
-            assert all(b'starting' in response for response in pool.map(request, [b'Notch'] * 2))
+            modern = pool.submit(request, b'Notch', transfer=True)
+            assert b'starting' in request(b'Notch', protocol=b'\xfd\x05')  # 765
+            assert modern.result() == b'\x0b' + frame(b'mc.example.org') + b'\xdd\xc7\x01'
         wait_for(lambda: b'TestBackend' in request())
+        # Online-mode Java responds to a transferred login with an encryption request.
+        assert request(b'Notch', reconnect=True)[1] == 1
         assert counts.read_text() == '1'
         wait_for(lambda: counts.read_text() == '10')
         wait_for(lambda: b'sleeping' in request())
-        print('PASS: sleeping ping, rejection, concurrent wake, live forwarding, idle shutdown')
+        assert 'minecraft-backend' not in hosts.read_text()
+        print('PASS: sleeping ping, rejection, concurrent wake, transfer, kick, forwarding, idle shutdown')
     finally:
         proxy.terminate()
         proxy.wait(timeout=10)

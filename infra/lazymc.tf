@@ -1,12 +1,12 @@
 variable "lazymc_repository" {
   type        = string
-  default     = "timvisee/lazymc"
+  default     = "tpict/lazymc"
   description = "Public GitHub repository (owner/repo) containing lazymc."
 }
 
 variable "lazymc_branch" {
   type        = string
-  default     = "master"
+  default     = "with-stop-and-transfer"
   description = "Branch to build locally with Docker at plan time."
 }
 

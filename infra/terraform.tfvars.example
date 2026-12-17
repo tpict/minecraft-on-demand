@@ -2,8 +2,8 @@
 domain_name = "example.com"
 aws_region  = "us-east-1"
 allowed_players = ["YourUsername"]
-lazymc_repository = "timvisee/lazymc" # Or your GitHub fork (owner/repo)
-lazymc_branch     = "master"
+lazymc_repository = "tpict/lazymc"
+lazymc_branch     = "with-stop-and-transfer"
 # proxy_ssh_cidr = "203.0.113.42/32"
 
 server_availability_zone = "us-east-1a" # Check offerings before deployment.

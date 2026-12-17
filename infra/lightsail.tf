@@ -10,6 +10,7 @@ locals {
       idle     = var.server_shutdown_time * 60
       version  = var.minecraft_version
       protocol = var.minecraft_protocol
+      target   = "${local.subdomain}:${local.minecraft_port}"
     })
   }
 }
