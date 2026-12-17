@@ -2,7 +2,7 @@ locals {
   proxy_name = "mod-proxy-${random_id.service-name.hex}"
   proxy_cidr = "${aws_lightsail_static_ip.proxy.ip_address}/32"
   proxy_files = {
-    "wrapper.py"        = file("${path.module}/../proxy/wrapper.py")
+    "wrapper.py"        = replace(file("${path.module}/../proxy/wrapper.py"), local.source_comment, "")
     "server.properties" = "white-list=true"
     "whitelist.json"    = jsonencode([for name in sort(tolist(var.allowed_players)) : { name = name }])
     "lazymc.toml" = templatefile("${path.module}/../proxy/lazymc.toml.tftpl", {
@@ -33,10 +33,8 @@ resource "aws_iam_user_policy" "proxy" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [for rule in [
-      { actions = ["ecs:DescribeServices", "ecs:UpdateService"], resource = aws_ecs_service.service.id, extra = {} },
-      { actions = ["ecs:ListTasks"], resource = "*", extra = { ArnEquals = { "ecs:cluster" = aws_ecs_cluster.cluster.arn } } },
-      { actions = ["ecs:DescribeTasks"], resource = "arn:aws:ecs:${var.aws_region}:${local.aws_account_id}:task/${local.ecs_cluster_name}/*", extra = {} },
-      { actions = ["ec2:DescribeNetworkInterfaces"], resource = "*", extra = {} },
+      { actions = ["ec2:StartInstances", "ec2:StopInstances"], resource = aws_instance.minecraft.arn, extra = {} },
+      { actions = ["ec2:DescribeInstances"], resource = "*", extra = {} },
       { actions = ["sns:Publish"], resource = aws_sns_topic.server-notifications.arn, extra = {} },
       ] : {
       Effect = "Allow", Action = rule.actions, Resource = rule.resource
@@ -62,8 +60,7 @@ resource "aws_lightsail_instance" "proxy" {
       AWS_ACCESS_KEY_ID     = aws_iam_access_key.proxy.id
       AWS_SECRET_ACCESS_KEY = aws_iam_access_key.proxy.secret
       AWS_DEFAULT_REGION    = var.aws_region
-      CLUSTER               = local.ecs_cluster_name
-      SERVICE               = local.ecs_service_name
+      INSTANCE_ID           = aws_instance.minecraft.id
       TOPIC                 = aws_sns_topic.server-notifications.arn
     }
   })

@@ -10,25 +10,20 @@ def refresh_reads: [
   "lightsail:GetStaticIp", "lightsail:GetInstance", "lightsail:GetInstancePortStates",
   "ec2:DescribeVpcs", "ec2:DescribeVpcAttribute", "ec2:DescribeSubnets",
   "ec2:DescribeInternetGateways", "ec2:DescribeRouteTables", "ec2:DescribeSecurityGroups",
-  "ecs:DescribeClusters", "ecs:DescribeServices", "ecs:ListTagsForResource",
-  "elasticfilesystem:DescribeAccessPoints", "elasticfilesystem:DescribeBackupPolicy",
-  "elasticfilesystem:DescribeFileSystems", "elasticfilesystem:DescribeLifecycleConfiguration",
-  "elasticfilesystem:DescribeMountTargetSecurityGroups", "elasticfilesystem:ListTagsForResource",
-  "lambda:GetPolicy", "lambda:ListVersionsByFunction",
+  "iam:GetRolePolicy", "iam:GetInstanceProfile", "iam:ListInstanceProfilesForRole",
+  "dlm:GetLifecyclePolicy", "dlm:ListTagsForResource",
   "logs:DescribeLogGroups", "logs:DescribeResourcePolicies", "logs:ListTagsForResource",
   "route53:GetQueryLoggingConfig", "route53:ListResourceRecordSets",
   "sns:GetTopicAttributes", "sns:ListTagsForResource", "sns:GetSubscriptionAttributes"
 ] | map(ascii_downcase);
 
-# Pike supplies the actions; infra/resources.tf defines the allowed pairings.
-# Terraform appends generated suffixes to the role and policy name prefixes.
+# Each role has one AWS service and a list of policies it may use.
 def project_roles($arn): [
-  {role: "task-execution", service: "ecs-tasks", policies: [
-    "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+  {role: "minecraft", service: "ec2", policies: [
+    "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
   ]},
-  {role: "task-definition", service: "ecs-tasks", policies: [
-    "\($arn):policy/mod-file-system-policy-*",
-    "\($arn):policy/mod-ecs-exec-*"
+  {role: "snapshots", service: "dlm", policies: [
+    "arn:aws:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole"
   ]}
 ];
 
@@ -39,10 +34,17 @@ def scope_roles:
   | [.Statement[].Action[] | ascii_downcase] as $actions
   | if ($scoped - $actions) != [] or any($actions[]; test("^(iam:.*[?*]|[*])"))
     then error("Review changed Pike IAM actions before generating the apply policy") else . end
+  # Remove broad grants before adding the per-role rules below.
   | .Statement |= map(
       .Action |= map(select(ascii_downcase as $a | $scoped | index($a) == null))
       | select(.Action != [])
     )
+  # Split mixed statements so the role restrictions apply only to IAM actions.
+  | .Statement |= [.[] as $s |
+      ($s | .Action |= map(select(test("^iam:";"i") | not)) | select(.Action != [])),
+      ($s | .Action |= map(select(test("^iam:";"i"))) | select(.Action != [])
+          | .Resource = ["\($arn):role/mod-minecraft-role-*", "\($arn):role/mod-snapshots-role-*", "\($arn):instance-profile/mod-minecraft-profile-*"])
+    ]
   | .Statement += [
       project_roles($arn)[] as $r
       | "\($arn):role/mod-\($r.role)-role-*" as $role
@@ -72,7 +74,7 @@ def scope_proxy:
         | del(.Sid) | .Resource = ["arn:aws:iam::\($account):user/mod-proxy-*"])
   ];
 
-# Pike omits the polling call used by the AWS provider's Lightsail waiter.
+# Terraform checks whether Lightsail has finished each operation.
 def allow_lightsail_wait:
   .Statement += [{
     Sid: "WaitForLightsailOperations",
@@ -81,7 +83,26 @@ def allow_lightsail_wait:
     Resource: ["*"]
   }];
 
-if $mode == "apply" then .apply | scope_roles | scope_proxy | allow_public_routes | allow_lightsail_wait
+# Pike can't infer runtime diagnostics from Terraform. Only the plan role needs them.
+def allow_server_diagnostics:
+  .Statement += [
+    {Sid: "ReadPerformanceMetrics", Effect: "Allow",
+     Action: ["cloudwatch:GetMetricData", "cloudwatch:GetMetricStatistics"], Resource: ["*"]},
+    {Sid: "FilterMinecraftServerLogs", Effect: "Allow",
+     Action: ["logs:FilterLogEvents"], Resource: ["arn:aws:logs:*:*:log-group:mod-server-logs-*:*"]}
+  ];
+
+def discovery:
+  .Statement += [{Effect: "Allow", Resource: ["*"], Action: [
+    "ec2:DescribeInstances", "ec2:DescribeInstanceTypes", "ec2:DescribeInstanceAttribute",
+    "ec2:DescribeInstanceCreditSpecifications", "ec2:DescribeInstanceTypeOfferings",
+    "ec2:DescribeAvailabilityZones", "ec2:DescribeImages", "ec2:DescribeNetworkInterfaces",
+    "ec2:DescribeVolumes", "ec2:DescribeVolumesModifications", "ec2:DescribeVolumeAttribute",
+    "ec2:DescribeSnapshots", "ec2:DescribeTags", "ec2:DescribeInstanceStatus",
+    "servicequotas:GetServiceQuota", "dlm:GetLifecyclePolicies"
+  ]}];
+
+if $mode == "apply" then .apply | scope_roles | scope_proxy | allow_public_routes | allow_lightsail_wait | discovery
 else
   [.plan.Statement[].Action[] | ascii_downcase] as $existing
   | (refresh_reads - $existing) as $extra
@@ -90,5 +111,5 @@ else
       | .Action |= map(select(ascii_downcase as $a | $extra | index($a)))
       | select(.Action != []) | .Sid = ("Refresh" + .Sid)
     ]
-  | .plan
+  | .plan | allow_server_diagnostics | discovery
 end

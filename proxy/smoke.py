@@ -37,24 +37,29 @@ counts = Path('counts')
 
 
 class FakeAWS:
-    def describe_services(self, **kwargs):
-        return {'services': [{'desiredCount': int(counts.read_text()[-1:] or '0')}]}
+    def describe_instances(self, InstanceIds):
+        assert InstanceIds == ['test']
+        state = Path('state').read_text()
+        if state == 'pending':
+            Path('state').write_text('running')
+        elif state == 'stopping':
+            Path('state').write_text('stopped')
+        host = {'State': {'Name': state}}
+        if state == 'running':
+            host['PublicIpAddress'] = socket.gethostbyname('mod-test-mc')
+        return {'Reservations': [{'Instances': [host]}]}
 
-    def update_service(self, desiredCount, **kwargs):
+    def start_instances(self, InstanceIds):
+        assert InstanceIds == ['test'] and Path('state').read_text() == 'stopped'
+        Path('state').write_text('pending')
         with counts.open('a') as f:
-            f.write(str(desiredCount))
+            f.write('1')
 
-    def list_tasks(self, **kwargs):
-        return {'taskArns': ['task']}
-
-    def describe_tasks(self, **kwargs):
-        detail = {'name': 'networkInterfaceId', 'value': 'eni'}
-        return {'tasks': [{'lastStatus': 'RUNNING', 'desiredStatus': 'RUNNING',
-                           'attachments': [{'details': [detail]}]}]}
-
-    def describe_network_interfaces(self, **kwargs):
-        address = socket.gethostbyname('mod-test-mc')
-        return {'NetworkInterfaces': [{'Association': {'PublicIp': address}}]}
+    def stop_instances(self, InstanceIds):
+        assert InstanceIds == ['test']
+        Path('state').write_text('stopping')
+        with counts.open('a') as f:
+            f.write('0')
 
     def publish(self, **kwargs):
         pass
@@ -67,7 +72,7 @@ if __name__ == '__main__':
         wrapper.run()
         sys.exit()
 
-    os.environ.update(CLUSTER='test', SERVICE='test', TOPIC='test')
+    os.environ.update(INSTANCE_ID='test', TOPIC='test')
     source = Path.cwd()
     config = Path('lazymc.toml.tftpl').read_text().replace('wrapper.py', 'smoke.py')
     config = config.replace('${idle}', '6').replace('${minimum}', '1')
@@ -80,6 +85,10 @@ if __name__ == '__main__':
     runtime = tempfile.TemporaryDirectory()
     os.chdir(runtime.name)
     counts.touch()
+    Path('state').write_text('running')
+    wrapper.prepare()
+    assert 'wake_on_start = true' in Path('lazymc.toml').read_text()
+    Path('state').write_text('stopped')
     wrapper.prepare()
     shutil.copyfile(source / 'smoke.py', 'smoke.py')
     proxy = subprocess.Popen(['/usr/local/bin/lazymc', 'start'])
@@ -87,6 +96,7 @@ if __name__ == '__main__':
         wait_for(lambda: b'sleeping' in request())
         assert b'white-listed' in request(b'Stranger')
         assert not counts.read_text()
+        Path('state').write_text('stopping')
         with ThreadPoolExecutor(2) as pool:
             assert all(b'starting' in response for response in pool.map(request, [b'Notch'] * 2))
         wait_for(lambda: b'TestBackend' in request())

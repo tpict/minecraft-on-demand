@@ -1,0 +1,30 @@
+[Unit]
+Description=Minecraft Java server
+Requires=docker.service
+Wants=network-online.target
+After=docker.service network-online.target
+## Wait for the world disk. Stop Minecraft if the disk disappears.
+RequiresMountsFor=/srv/minecraft
+BindsTo=srv-minecraft.mount
+## Allow at most four starts in ten minutes.
+StartLimitIntervalSec=600
+StartLimitBurst=4
+
+[Service]
+ExecStartPre=/usr/local/bin/check-world
+## Remove a stopped container left by a crash. The leading dash allows it to be absent.
+ExecStartPre=-/usr/bin/docker rm minecraft
+ExecStart=/usr/bin/docker run --rm --init --name minecraft --pull=missing \
+  --stop-timeout=120 --env-file=/etc/minecraft.env \
+  --mount type=bind,src=/srv/minecraft,dst=/data -p 25565:25565 \
+  --log-driver=awslogs --log-opt awslogs-group=${group} --log-opt awslogs-region=${region} \
+  ${image}
+## Give Minecraft two minutes to save and Docker another 30 seconds to finish.
+ExecStop=/usr/bin/docker stop -t 120 minecraft
+TimeoutStopSec=150
+## Restart after ./mc stop. A system shutdown or systemctl stop keeps the service down.
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

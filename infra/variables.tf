@@ -1,3 +1,19 @@
+variable "server_availability_zone" {
+  type    = string
+  default = "us-east-1a"
+}
+
+variable "server_instance_type" {
+  type    = string
+  default = "c8a.xlarge"
+}
+
+variable "server_storage_size" {
+  description = "Persistent data disk size in GiB. Grow the filesystem separately."
+  type        = number
+  default     = 20
+}
+
 variable "aws_region" {
   default     = "us-east-1"
   description = "The AWS region."
@@ -16,15 +32,13 @@ variable "manage_parent_ns_record" {
   default     = false
 }
 
-variable "fargate_spot_pricing" {
-  default     = false
-  description = "Use Fargate Spot pricing if set to true."
-  type        = bool
-}
-
 variable "minecraft_image" {
   default = "itzg/minecraft-server:java25"
   type    = string
+  validation {
+    condition     = can(regex("^[a-zA-Z0-9][a-zA-Z0-9_./:@-]+$", var.minecraft_image))
+    error_message = "Expected a Docker image reference."
+  }
 }
 
 variable "minecraft_version" {
@@ -39,21 +53,9 @@ variable "minecraft_protocol" {
 }
 
 variable "minecraft_memory" {
-  default     = "3G"
-  description = "JVM heap size. Leave room in server_memory for native memory."
+  default     = "5G"
+  description = "JVM heap size. Leave room on the host for native memory."
   type        = string
-}
-
-variable "server_debug" {
-  default     = true
-  description = "Setting to `true` enables debug mode, which enables cloudwatch logs for the server containers."
-  type        = bool
-}
-
-variable "server_cpu_units" {
-  default     = 2048
-  description = "The number of cpu units used by the task running the Minecraft server."
-  type        = number
 }
 
 variable "server_environment_variables" {
@@ -61,12 +63,10 @@ variable "server_environment_variables" {
   description = "Minecraft container environment overrides by name."
   nullable    = false
   type        = map(string)
-}
-
-variable "server_memory" {
-  default     = 4096
-  description = "The amount (in MiB) of memory used by the task running the Minecraft server."
-  type        = number
+  validation {
+    condition     = alltrue([for k, v in var.server_environment_variables : can(regex("^[A-Za-z_][A-Za-z0-9_]*$", k)) && can(regex("^[^\r\n]*$", v))])
+    error_message = "Use valid environment names and single-line values."
+  }
 }
 
 variable "server_shutdown_time" {

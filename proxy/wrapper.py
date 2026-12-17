@@ -1,4 +1,5 @@
-"""Run as lazymc's child: one local process owns one ECS service session."""
+"""Run as lazymc's child: one local process owns one EC2 session."""
+import fcntl
 import json
 import logging
 import os
@@ -6,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -18,8 +20,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 AWS_ERRORS = (BotoCoreError, ClientError)
 STOP = threading.Event()
-CLUSTER = os.environ['CLUSTER']
-SERVICE = os.environ['SERVICE']
+INSTANCE = os.environ['INSTANCE_ID']
 
 
 def client(name):
@@ -27,8 +28,10 @@ def client(name):
                                             retries={'total_max_attempts': 3}))
 
 
-def desired(ecs):
-    return ecs.describe_services(cluster=CLUSTER, services=[SERVICE])['services'][0]['desiredCount']
+def describe(ec2):
+    result = ec2.describe_instances(InstanceIds=[INSTANCE])
+    host = result['Reservations'][0]['Instances'][0]
+    return host['State']['Name'], host.get('PublicIpAddress')
 
 
 def prepare():
@@ -40,75 +43,105 @@ def prepare():
         shutil.copyfile(source / name, name)
     config = (source / 'lazymc.toml').read_text()
     # Resume supervision if Lightsail rebooted during a running session.
-    if desired(client('ecs')):
+    if describe(client('ec2'))[0] in ('pending', 'running'):
         config = config.replace('wake_on_start = false', 'wake_on_start = true')
     Path('lazymc.toml').write_text(config)
 
 
-def task_ip(ecs, ec2):
-    arns = ecs.list_tasks(cluster=CLUSTER, serviceName=SERVICE)['taskArns']
-    if not arns:
-        return None
-    for task in ecs.describe_tasks(cluster=CLUSTER, tasks=arns)['tasks']:
-        if task['lastStatus'] != 'RUNNING' or task['desiredStatus'] != 'RUNNING':
-            continue
-        for attachment in task['attachments']:
-            for detail in attachment['details']:
-                if detail['name'] == 'networkInterfaceId':
-                    result = ec2.describe_network_interfaces(NetworkInterfaceIds=[detail['value']])
-                    return result['NetworkInterfaces'][0].get('Association', {}).get('PublicIp')
-    return None
-
-
-def scale(ecs, count):
-    ecs.update_service(cluster=CLUSTER, service=SERVICE, desiredCount=count)
+def ready(ip):
+    # Java status handshake and request. A listening Docker port alone is not enough.
     try:
-        message = 'Minecraft starting' if count else 'Minecraft stopping'
+        with socket.create_connection((ip, 25565), timeout=3) as conn:
+            conn.sendall(b'\x10\x00\x8a\x06\x09localhost\x63\xdd\x01\x01\x00')
+            return b'{' in conn.recv(64)
+    except OSError:
+        return False
+
+
+def notify(message):
+    try:
         client('sns').publish(TopicArn=os.environ['TOPIC'], Message=message)
     except AWS_ERRORS:
         logging.exception('Notification failed')
 
 
-def run():
-    signal.signal(signal.SIGTERM, lambda *_: STOP.set())
-    ecs, ec2 = client('ecs'), client('ec2')
+def shutdown(ec2):
+    ## Leave 30 seconds before lazymc's 180-second stop limit.
+    deadline = time.monotonic() + 150
+    while time.monotonic() < deadline:
+        try:
+            if describe(ec2)[0] in ('stopping', 'stopped', 'terminated', 'shutting-down'):
+                return
+            ec2.stop_instances(InstanceIds=[INSTANCE])
+            notify('Minecraft stopping')
+            return
+        except AWS_ERRORS:
+            logging.exception('Shutdown failed; retrying')
+            time.sleep(5)
+    notify('Minecraft shutdown failed; check EC2 immediately')
+    raise RuntimeError('Unable to stop EC2')
+
+
+def supervise(ec2):
     relay = address = None
+    started = False
+    ## Start cleanup before lazymc gives up at 600 seconds.
+    deadline = time.monotonic() + 570
     try:
-        if not desired(ecs):
-            scale(ecs, 1)
         while not STOP.is_set():
+            if deadline and time.monotonic() >= deadline:
+                logging.error('Minecraft readiness timed out')
+                break
             try:
-                if not desired(ecs):
+                state, ip = describe(ec2)
+                ## Wait out a previous session's shutdown. Never undo a stop during this session.
+                if state in ('stopping', 'stopped') and started:
                     break
-                ip = task_ip(ecs, ec2)
+                if state == 'stopped':
+                    ec2.start_instances(InstanceIds=[INSTANCE])
+                    started = True
+                    notify('Minecraft starting')
+                elif state in ('pending', 'running'):
+                    started = True
+                elif state != 'stopping':
+                    raise RuntimeError(f'Unexpected EC2 state: {state}')
+                if state != 'running':
+                    ip = None
             except AWS_ERRORS:
-                logging.exception('Task discovery failed; retrying')
+                logging.exception('EC2 wake/discovery failed; retrying')
                 STOP.wait(10)
                 continue
+            ## EC2 can assign a different public IP each time the host starts.
             if relay and (ip != address or relay.poll() is not None):
                 relay.terminate()
                 relay.wait()
                 relay = None
-            if ip and not relay:
+                deadline = time.monotonic() + 570
+            if ip and not relay and ready(ip):
                 address = ip
                 relay = subprocess.Popen([
                     'socat', 'TCP4-LISTEN:25566,bind=127.0.0.1,reuseaddr,fork',
                     f'TCP4:{ip}:25565,connect-timeout=5',
                 ])
-            STOP.wait(30 if ip else 5)
+                deadline = None
+            STOP.wait(30 if relay else 3)
     finally:
+        ## A failed startup still costs money until EC2 stops.
+        shutdown(ec2)
         if relay:
             relay.terminate()
             relay.wait()
-        for attempt in range(4):
-            try:
-                scale(ecs, 0)
-                break
-            except AWS_ERRORS:
-                if attempt == 3:
-                    raise
-                logging.exception('Shutdown failed; retrying')
-                time.sleep(5)
+
+
+def run():
+    signal.signal(signal.SIGTERM, lambda *_: STOP.set())
+    ## Simultaneous logins must not start two processes that can each stop the host.
+    with open('session.lock', 'w') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        supervise(client('ec2'))
 
 
 if __name__ == '__main__':

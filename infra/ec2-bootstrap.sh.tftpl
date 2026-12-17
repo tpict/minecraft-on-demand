@@ -1,0 +1,71 @@
+#!/bin/bash
+## Run once per host. A failed check stops setup before Minecraft can write to the wrong disk.
+set -euo pipefail
+systemctl enable --now amazon-ssm-agent
+dnf install -y docker e2fsprogs
+systemctl enable --now docker
+
+# Nitro device numbers change on restart. Never guess by attachment order.
+disk=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${replace(volume, "-", "")}
+## Terraform attaches the disk after launch. Give Linux up to six minutes to find it.
+for attempt in {1..180}; do
+  [[ -b $disk ]] && break
+  sleep 2
+done
+[[ -b $disk ]]
+udevadm settle
+## Confirm the disk ID and reject disks with partitions or active mounts.
+[[ $(lsblk -dnro SERIAL "$disk") == '${replace(volume, "-", "")}' ]]
+[[ $(lsblk -nrpo NAME "$disk" | wc -l) == 1 ]]
+mounts=$(lsblk -dnro MOUNTPOINTS "$disk")
+[[ -z $mounts ]]
+## --no-act makes wipefs read-only. Skip formatting if it recognizes any disk layout.
+signatures=$(wipefs --no-act --output TYPE --noheadings "$disk")
+if [[ -z $signatures ]]; then
+  # Encrypted unwritten blocks need not be zero. Only initialize a new,
+  # snapshot-free disk provisioned immediately before this host booted.
+  [[ '${from_scratch}' == true ]]
+  ## The disk must be less than 15 minutes old at boot.
+  created=$(date -d '${created}' +%s)
+  boot=$(awk '$1 == "btime" {print $2}' /proc/stat)
+  (( boot >= created && boot - created < 900 ))
+  device=$(lsblk -dnro KNAME "$disk")
+  ## Linux counts completed writes (field 5) and sectors written (field 7) since attachment.
+  [[ $(awk '{print $5,$7}' "/sys/block/$device/stat") == '0 0' ]]
+  # blkid returns 2 for no signature. Reject ambiguous signatures or errors.
+  rc=0
+  blkid -p "$disk" || rc=$?
+  [[ $rc == 2 ]]
+  ## Read the first 4 MiB to catch disk errors before formatting.
+  dd if="$disk" of=/dev/null bs=1M count=4 iflag=fullblock status=none
+  mkfs.ext4 -L minecraft "$disk"
+fi
+## Both new and reused disks must have the expected filesystem and label.
+[[ $(blkid -p -s TYPE -o value "$disk") == ext4 ]]
+[[ $(blkid -p -s LABEL -o value "$disk") == minecraft ]]
+uuid=$(blkid -p -s UUID -o value "$disk")
+[[ -n $uuid ]]
+mkdir -p /srv/minecraft
+## Mount by filesystem ID on every boot. If the disk is missing, let Linux boot for repairs.
+echo "UUID=$uuid /srv/minecraft ext4 defaults,nofail,x-systemd.device-timeout=90 0 2" >> /etc/fstab
+systemctl daemon-reload
+mount /srv/minecraft
+## Run this check before every Minecraft start. The directory alone is on the OS disk.
+## Require the exact data disk, mounted here with write access.
+cat > /usr/local/bin/check-world <<'CHECK'
+#!/bin/bash
+set -eu
+findmnt -rn -M /srv/minecraft -S "$(readlink -e /dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${replace(volume, "-", "")})" -t ext4 -O rw
+CHECK
+chmod 755 /usr/local/bin/check-world
+/usr/local/bin/check-world
+## The Minecraft image runs as user 1000 and group 1000.
+chown 1000:1000 /srv/minecraft
+## Base64 keeps the shell from interpreting quotes or dollar signs in Docker settings.
+install -m 600 /dev/null /etc/minecraft.env
+echo '${base64encode(environment)}' | base64 -d > /etc/minecraft.env
+cat >/etc/systemd/system/minecraft.service <<'UNIT'
+${unit}
+UNIT
+systemctl daemon-reload
+systemctl enable --now minecraft

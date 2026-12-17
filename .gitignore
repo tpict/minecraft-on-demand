@@ -16,3 +16,4 @@ dist
 variables.json
 *.tfvars
 *.tfvars.json
+*.tfplan
