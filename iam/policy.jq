@@ -14,7 +14,8 @@ def refresh_reads: [
   "dlm:GetLifecyclePolicy", "dlm:ListTagsForResource",
   "logs:DescribeLogGroups", "logs:DescribeResourcePolicies", "logs:ListTagsForResource",
   "route53:GetQueryLoggingConfig", "route53:ListResourceRecordSets",
-  "sns:GetTopicAttributes", "sns:ListTagsForResource", "sns:GetSubscriptionAttributes"
+  "sns:GetTopicAttributes", "sns:ListTagsForResource", "sns:GetSubscriptionAttributes",
+  "s3:GetObjectTagging"
 ] | map(ascii_downcase);
 
 # Each role has one AWS service and a list of policies it may use.
@@ -102,7 +103,16 @@ def discovery:
     "servicequotas:GetServiceQuota", "dlm:GetLifecyclePolicies"
   ]}];
 
-if $mode == "apply" then .apply | scope_roles | scope_proxy | allow_public_routes | allow_lightsail_wait | discovery
+# Pike emits wildcard S3 grants. Restrict them to the build bucket and binaries.
+def scope_builds:
+  .Statement |= [.[] as $s |
+    ($s | .Action |= map(select(startswith("s3:") | not)) | select(.Action != [])),
+    ($s | .Action |= map(select(startswith("s3:"))) | select(.Action != [])
+        | del(.Sid) | .Action |= (if index("s3:PutObject") then . + ["s3:PutObjectTagging", "s3:DeleteObjectTagging"] | unique else . end)
+        | .Resource = ["arn:aws:s3:::mod-lazymc-*", "arn:aws:s3:::mod-lazymc-*/lazymc/*"])
+  ];
+
+if $mode == "apply" then .apply | scope_roles | scope_proxy | allow_public_routes | allow_lightsail_wait | discovery | scope_builds
 else
   [.plan.Statement[].Action[] | ascii_downcase] as $existing
   | (refresh_reads - $existing) as $extra
@@ -111,5 +121,5 @@ else
       | .Action |= map(select(ascii_downcase as $a | $extra | index($a)))
       | select(.Action != []) | .Sid = ("Refresh" + .Sid)
     ]
-  | .plan | allow_server_diagnostics | discovery
+  | .plan | allow_server_diagnostics | discovery | scope_builds
 end

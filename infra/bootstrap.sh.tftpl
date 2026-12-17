@@ -2,10 +2,7 @@
 set -eu
 export DEBIAN_FRONTEND=noninteractive
 apt-get -o Acquire::Retries=5 update
-apt-get -o Acquire::Retries=5 install -y python3-boto3 socat curl ca-certificates
-sh <<'INSTALL'
-${install}
-INSTALL
+apt-get -o Acquire::Retries=5 install -y python3-boto3 socat ca-certificates
 useradd --system --home-dir /opt/lazymc --shell /usr/sbin/nologin lazymc
 install -d /opt/lazymc
 cd /opt/lazymc
@@ -19,6 +16,28 @@ ${key}=${value}
 %{ endfor ~}
 ENV
 umask 022
+(
+  set -a
+  . /etc/lazymc.env
+  # The IAM policy requires the static IP, which is attached after VM creation.
+  tmp=$(mktemp)
+  trap 'rm -f "$tmp"' EXIT
+  python3 - "$tmp" <<'PY'
+import boto3, sys, time
+
+s3 = boto3.client('s3')
+for attempt in range(30):
+    try:
+        s3.download_file('${bucket}', 'lazymc/${sha256}', sys.argv[1])
+        break
+    except s3.exceptions.ClientError:
+        if attempt == 29:
+            raise
+        time.sleep(5)
+PY
+  echo "${sha256}  $tmp" | sha256sum -c -
+  install -m 0755 "$tmp" /usr/local/bin/lazymc
+)
 cat >/etc/systemd/system/lazymc.service <<'UNIT'
 [Unit]
 After=network-online.target

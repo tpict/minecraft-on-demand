@@ -36,6 +36,7 @@ resource "aws_iam_user_policy" "proxy" {
       { actions = ["ec2:StartInstances", "ec2:StopInstances"], resource = aws_instance.minecraft.arn, extra = {} },
       { actions = ["ec2:DescribeInstances"], resource = "*", extra = {} },
       { actions = ["sns:Publish"], resource = aws_sns_topic.server-notifications.arn, extra = {} },
+      { actions = ["s3:GetObject"], resource = aws_s3_object.lazymc.arn, extra = {} },
       ] : {
       Effect = "Allow", Action = rule.actions, Resource = rule.resource
       Condition = merge(rule.extra, {
@@ -54,8 +55,9 @@ resource "aws_lightsail_instance" "proxy" {
   bundle_id         = "nano_3_0"
   ip_address_type   = "dualstack"
   user_data = templatefile("${path.module}/bootstrap.sh.tftpl", {
-    files   = local.proxy_files
-    install = file("${path.module}/../proxy/install.sh")
+    files  = local.proxy_files
+    bucket = aws_s3_object.lazymc.bucket
+    sha256 = aws_s3_object.lazymc.source_hash
     env = {
       AWS_ACCESS_KEY_ID     = aws_iam_access_key.proxy.id
       AWS_SECRET_ACCESS_KEY = aws_iam_access_key.proxy.secret

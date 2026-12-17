@@ -1,3 +1,9 @@
+mock_provider "external" {
+  mock_data "external" {
+    defaults = { result = { sha256 = "abc", commit = "def" } }
+  }
+}
+
 mock_provider "aws" {
   mock_data "aws_ec2_instance_type_offerings" {
     defaults = { locations = ["us-east-1a", "us-east-1d"] }
