@@ -17,6 +17,10 @@ ExecStartPre=-/usr/bin/docker rm minecraft
 ExecStart=/usr/bin/docker run --rm --init --name minecraft --pull=missing \
   --stop-timeout=120 --env-file=/etc/minecraft.env \
   --mount type=bind,src=/srv/minecraft,dst=/data -p 25565:25565 \
+%{ if bedrock ~}
+  --mount type=bind,src=/opt/bedrock,dst=/bedrock,readonly \
+  --mount type=bind,src=/opt/floodgate,dst=/data/config/floodgate \
+%{ endif ~}
   --log-driver=awslogs --log-opt awslogs-group=${group} --log-opt awslogs-region=${region} \
   ${image}
 ## Give Minecraft two minutes to save and Docker another 30 seconds to finish.

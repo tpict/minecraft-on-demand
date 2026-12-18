@@ -112,7 +112,26 @@ def scope_builds:
         | .Resource = ["arn:aws:s3:::mod-lazymc-*", "arn:aws:s3:::mod-lazymc-*/lazymc/*"])
   ];
 
-if $mode == "apply" then .apply | scope_roles | scope_proxy | allow_public_routes | allow_lightsail_wait | discovery | scope_builds
+# Don't let Pike's wildcard Parameter Store grants expose unrelated secrets.
+def scope_floodgate:
+  .Statement |= map(.Action |= map(select(startswith("ssm:") | not)) | select(.Action != []))
+  | .Statement += [{Effect: "Allow", Action: ["ssm:DescribeParameters"], Resource: ["*"]},
+    {Effect: "Allow", Action: ["ssm:GetParameter", "ssm:ListTagsForResource"],
+      Resource: ["arn:aws:ssm:*:\(if $account == "" then "*" else $account end):parameter/mod-proxy-*/xbox-login"]},
+    {Effect: "Allow",
+      Resource: ["arn:aws:ssm:*:\(if $account == "" then "*" else $account end):parameter/mod-proxy-*/floodgate"],
+      Action: (["ssm:GetParameter", "ssm:ListTagsForResource"] +
+        (if $mode == "apply" then ["ssm:PutParameter", "ssm:DeleteParameter", "ssm:AddTagsToResource", "ssm:RemoveTagsFromResource"] else [] end))}];
+
+# Only the proxy needs the account cache contents.
+def scope_xbox:
+  .Statement |= map(.Action |= map(select(startswith("secretsmanager:") | not)) | select(.Action != []))
+  | .Statement += [{Effect: "Allow",
+      Resource: ["arn:aws:secretsmanager:*:\(if $account == "" then "*" else $account end):secret:mod-proxy-*-xbox-*"],
+      Action: (["secretsmanager:DescribeSecret", "secretsmanager:GetResourcePolicy"] +
+        (if $mode == "apply" then ["secretsmanager:CreateSecret", "secretsmanager:DeleteSecret", "secretsmanager:TagResource", "secretsmanager:UntagResource"] else [] end))}];
+
+if $mode == "apply" then .apply | scope_roles | scope_proxy | allow_public_routes | allow_lightsail_wait | discovery | scope_builds | scope_floodgate | scope_xbox
 else
   [.plan.Statement[].Action[] | ascii_downcase] as $existing
   | (refresh_reads - $existing) as $extra
@@ -121,5 +140,5 @@ else
       | .Action |= map(select(ascii_downcase as $a | $extra | index($a)))
       | select(.Action != []) | .Sid = ("Refresh" + .Sid)
     ]
-  | .plan | allow_server_diagnostics | discovery | scope_builds
+  | .plan | allow_server_diagnostics | discovery | scope_builds | scope_floodgate | scope_xbox
 end

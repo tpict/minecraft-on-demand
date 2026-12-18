@@ -1,0 +1,63 @@
+apt-get -o Acquire::Retries=5 install -y openjdk-21-jre-headless curl
+useradd --system --home-dir /var/lib/geyser --shell /usr/sbin/nologin geyser
+install -d -m 0750 -o geyser /var/lib/geyser
+cd /var/lib/geyser
+curl -fsSL --retry 4 https://download.geysermc.org/v2/projects/geyser/versions/2.12.2/builds/1342/downloads/standalone -o geyser.jar
+echo 'cb02b285a05c7eed00f90a7724a166b6e5965c48bfd9d1774b68b214fab6c5a5  geyser.jar' | sha256sum -c -
+(
+  umask 077
+  set -a
+  . /etc/lazymc.env
+  python3 - <<'PY'
+import base64, boto3, pathlib
+key = boto3.client('ssm').get_parameter(Name='${parameter}:${version}', WithDecryption=True)
+pathlib.Path('key.pem').write_bytes(base64.b64decode(key['Parameter']['Value']))
+PY
+)
+chown geyser key.pem
+cat >config.yml <<'YAML'
+config-version: 12
+bedrock:
+  port: 19132
+  transport: nethernet
+  signaling:
+    mode: builtin
+    advertise-addresses: ['${address}:19132']
+java:
+  address: 127.0.0.1
+  port: 25565
+  auth-type: floodgate
+%{ if server_name != null || server_description != null ~}
+motd:
+  primary-motd: ${jsonencode(coalesce(server_name, "Minecraft"))}
+  secondary-motd: ${jsonencode(coalesce(server_description, server_name))}
+  passthrough-motd: true
+%{ endif ~}
+%{ if server_name != null ~}
+gameplay:
+  server-name: ${jsonencode(server_name)}
+%{ endif ~}
+YAML
+chown geyser config.yml
+${broadcast~}
+cat >/etc/systemd/system/geyser.service <<'UNIT'
+[Unit]
+After=lazymc.service
+Wants=lazymc.service
+[Service]
+User=geyser
+WorkingDirectory=/var/lib/geyser
+StateDirectory=geyser
+StateDirectoryMode=0750
+ExecStart=/usr/bin/java -Xms64M -Xmx384M -jar geyser.jar --nogui
+Restart=always
+RestartSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now geyser

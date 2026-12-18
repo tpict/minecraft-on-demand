@@ -58,6 +58,26 @@ variable "minecraft_memory" {
   type        = string
 }
 
+variable "server_name" {
+  type        = string
+  default     = null
+  description = "First MOTD line, proxy status heading and Bedrock pause menu name."
+  validation {
+    condition     = var.server_name == null || can(regex("^[^\r\n]*\\S[^\r\n]*$", var.server_name))
+    error_message = "Use a non-blank, single-line server name."
+  }
+}
+
+variable "server_description" {
+  type        = string
+  default     = null
+  description = "Online MOTD line below the server name."
+  validation {
+    condition     = var.server_description == null || can(regex("^[^\r\n]*\\S[^\r\n]*$", var.server_description))
+    error_message = "Use a non-blank, single-line server description."
+  }
+}
+
 variable "server_environment_variables" {
   default     = {}
   description = "Minecraft container environment overrides by name."

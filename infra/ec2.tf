@@ -25,14 +25,21 @@ locals {
   server_subnets = sort([for subnet in data.aws_subnet.public : subnet.id if subnet.availability_zone == var.server_availability_zone])
 
   bootstrap = templatefile("${path.module}/ec2-bootstrap.sh.tftpl", {
+    floodgate = var.enable_bedrock ? templatefile("${path.module}/floodgate.sh.tftpl", {
+      parameter = aws_ssm_parameter.floodgate[0].name
+      version   = aws_ssm_parameter.floodgate[0].version
+      region    = var.aws_region
+      whitelist = jsonencode(local.bedrock_whitelist)
+    }) : ""
     volume       = aws_ebs_volume.world.id
     created      = aws_ebs_volume.world.create_time
     from_scratch = aws_ebs_volume.world.snapshot_id == "" && aws_ebs_volume.world.encrypted
     environment  = join("\n", [for k, v in local.server_environment_variables : "${k}=${v}"])
     unit = templatefile("${path.module}/minecraft.service.tftpl", {
-      image  = var.minecraft_image
-      group  = aws_cloudwatch_log_group.server-log-group.name
-      region = var.aws_region
+      bedrock = var.enable_bedrock
+      image   = var.minecraft_image
+      group   = aws_cloudwatch_log_group.server-log-group.name
+      region  = var.aws_region
     })
   })
 }

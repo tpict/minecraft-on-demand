@@ -61,6 +61,7 @@ chmod 755 /usr/local/bin/check-world
 /usr/local/bin/check-world
 ## The Minecraft image runs as user 1000 and group 1000.
 chown 1000:1000 /srv/minecraft
+${floodgate~}
 ## Base64 keeps the shell from interpreting quotes or dollar signs in Docker settings.
 install -m 600 /dev/null /etc/minecraft.env
 echo '${base64encode(environment)}' | base64 -d > /etc/minecraft.env

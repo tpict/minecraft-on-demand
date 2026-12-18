@@ -1,0 +1,22 @@
+## Keep the mod, key and config on the replaceable OS disk, outside the world volume.
+dnf install -y unzip
+install -d /opt/bedrock
+install -d -m 0700 -o 1000 /opt/floodgate
+## Geyser 2.12.2 speaks Java 26.3 (777); ViaBackwards translates to 26.4 (778).
+## Override ViaFabric's embedded ViaVersion snapshot to match ViaBackwards.
+curl -fsSL --retry 4 https://cdn.modrinth.com/data/P1OZGk5p/versions/kKCCUxhD/ViaVersion-5.13.2.jar -o /opt/bedrock/version.jar
+echo '0d296ca31012ebe50d35c34a218be10291d1f670c7ae2b63a5adcb817fdb2607b0a6e3a880c6c7da3ce59e6ebfae5e8fc0649a0e5a8953046ecba3a4e1da0db2  /opt/bedrock/version.jar' | sha512sum -c -
+curl -fsSL --retry 4 https://cdn.modrinth.com/data/YlKdE5VK/versions/wNLPnJK1/ViaFabric-0.4.22%2B203-26.x.jar -o /opt/bedrock/viafabric.jar
+echo '79b5113ba65dd48c400a6c0a04590603bbf94f234082b7d0390d7f5e3f8883b0839e2d1a72719dbce6bfb9ede7c426bd88c13cf4cf85fbcbe756fed6d1dd383c  /opt/bedrock/viafabric.jar' | sha512sum -c -
+curl -fsSL --retry 4 https://cdn.modrinth.com/data/NpvuJQoq/versions/dEwi3U1a/ViaBackwards-5.13.2.jar -o /opt/bedrock/backwards.jar
+echo '6ac2e023ece0e9b2d4a5400fe2ca48a899a5049b5a446e2bdcc0b4e3b9d5f7167b47e546f5ca755e54dbb3ae1265ecf85f75350c5da915bd7ff38fde3749c33b  /opt/bedrock/backwards.jar' | sha512sum -c -
+curl -fsSL --retry 4 https://cdn.modrinth.com/data/bWrNNfkb/versions/3p5qI8tY/Floodgate-Fabric-2.2.8-b70.jar -o /opt/bedrock/floodgate.jar
+echo '9c39bfb79bbdd2921a28d078a4905218ea05f021b6dc3c0e53017762351080c54dd63821b88c891a44d2254f1297a2d741b06bb4f3680e846799e2258dd0dde9  /opt/bedrock/floodgate.jar' | sha512sum -c -
+aws --region '${region}' ssm get-parameter --name '${parameter}:${version}' --with-decryption --query Parameter.Value --output text | base64 -d > /opt/floodgate/key.pem
+test "$(stat -c %s /opt/floodgate/key.pem)" = 16
+## Account linking would replace the XUID-based identity used by the whitelist.
+unzip -p /opt/bedrock/floodgate.jar config.yml | sed 's/^  enabled: true/  enabled: false/;s/^  uuid:.*/  uuid: '"$(cat /proc/sys/kernel/random/uuid)"'/' > /opt/floodgate/config.yml
+chown 1000:1000 /opt/floodgate/*
+cat >/opt/bedrock/whitelist.json <<'JSON'
+${whitelist}
+JSON

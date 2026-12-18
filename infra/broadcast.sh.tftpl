@@ -1,0 +1,69 @@
+install -d -o geyser -m 0700 extensions extensions/mcxboxbroadcast
+curl -fsSL --retry 4 https://github.com/MCXboxBroadcast/Broadcaster/releases/download/167/MCXboxBroadcastExtension.jar -o extensions/MCXboxBroadcastExtension.jar
+echo 'cc094853495484e00e5d4f8836dfc079193d85692c4ca5ed11c177ec6418ea5b  extensions/MCXboxBroadcastExtension.jar' | sha256sum -c -
+cat >extensions/mcxboxbroadcast/config.yml <<'YAML'
+config-version: 9
+session:
+  remote-address: 127.0.0.1
+  remote-port: '19132'
+friend-sync:
+  auto-friend: false
+  initial-invite: false
+  expiry:
+    enabled: false
+YAML
+chown geyser extensions/mcxboxbroadcast/config.yml
+
+# Restore once on provisioning. Only the cache helper receives AWS credentials.
+cat >/usr/local/bin/xbox-cache <<'PY'
+#!/usr/bin/python3
+import hashlib, json, pathlib, subprocess, sys
+import boto3
+
+secret = '${secret}'
+cache = '/var/lib/geyser/extensions/mcxboxbroadcast/cache.json'
+stamp = pathlib.Path('/var/lib/xbox-cache/sha256')
+client = boto3.client('secretsmanager')
+if sys.argv[1] == 'restore':
+    try:
+        data = client.get_secret_value(SecretId=secret)['SecretString'].encode()
+    except client.exceptions.ResourceNotFoundException:
+        # A new secret has no AWSCURRENT version until the first login.
+        sys.exit(0)
+    json.loads(data)
+    subprocess.run(['/usr/sbin/runuser', '-u', 'geyser', '--', '/usr/bin/tee', cache], env={}, input=data,
+                   stdout=subprocess.DEVNULL, check=True)
+else:
+    # Read as geyser so a symlink cannot expose root-only files.
+    data = subprocess.check_output(['/usr/sbin/runuser', '-u', 'geyser', '--', '/usr/bin/cat', cache], env={})
+    if stamp.exists() and stamp.read_text() == hashlib.sha256(data).hexdigest():
+        sys.exit(0)
+    if not json.loads(data):
+        raise ValueError('Empty account cache')
+    client.put_secret_value(SecretId=secret, SecretString=data.decode())
+stamp.write_text(hashlib.sha256(data).hexdigest())
+PY
+chmod 0700 /usr/local/bin/xbox-cache
+install -d -m 0700 /var/lib/xbox-cache
+# Secrets Manager advertises IPv6, but IAM requires the proxy's static IPv4.
+systemd-run --wait --pipe --collect -p 'RestrictAddressFamilies=AF_UNIX AF_INET' \
+  -p EnvironmentFile=/etc/lazymc.env -p UMask=0077 /usr/local/bin/xbox-cache restore
+cat >/etc/systemd/system/xbox-cache.service <<'UNIT'
+[Unit]
+ConditionPathExists=/var/lib/geyser/extensions/mcxboxbroadcast/cache.json
+[Service]
+Type=oneshot
+RestrictAddressFamilies=AF_UNIX AF_INET
+EnvironmentFile=/etc/lazymc.env
+ExecStart=/usr/local/bin/xbox-cache save
+UNIT
+cat >/etc/systemd/system/xbox-cache.timer <<'UNIT'
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=5s
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now xbox-cache.timer
+${alerts~}

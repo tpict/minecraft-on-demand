@@ -2,6 +2,17 @@
 domain_name = "example.com"
 aws_region  = "us-east-1"
 allowed_players = ["YourUsername"]
+# Optional listing for Java and Bedrock. The second line changes during wake-up.
+# server_name        = "My Minecraft Server"
+# server_description = "Survival with friends"
+# Optional Geyser + Floodgate (Fabric 26.4). Use exact Xbox gamertags.
+# enable_bedrock = true
+# allowed_bedrock_players = ["Example Player"]
+# For a GeyserMC cache miss, append = and the verified 16-digit hex XUID
+# to that player's entry, e.g. "Example Player=0009000000000001".
+# enable_xbox_broadcast = true # Optional Xbox Friends discovery for consoles
+# xbox_auth_notification_email_addresses = ["admin@example.com"]
+# server_notifications_email_addresses = [] # Separate start/stop notifications
 lazymc_repository = "tpict/lazymc"
 lazymc_branch     = "with-stop-and-transfer"
 # proxy_ssh_cidr = "203.0.113.42/32"

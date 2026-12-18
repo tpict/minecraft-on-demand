@@ -1,0 +1,21 @@
+echo '${script}' | base64 -d | gzip -d >/usr/local/bin/xbox-alerts.py
+cat >/etc/systemd/system/xbox-alerts.service <<'UNIT'
+[Service]
+Type=oneshot
+RestrictAddressFamilies=AF_UNIX AF_INET
+EnvironmentFile=/etc/lazymc.env
+ExecStart=/usr/bin/python3 /usr/local/bin/xbox-alerts.py ${topic} ${parameter}
+ProtectSystem=strict
+StateDirectory=xbox-alerts
+StateDirectoryMode=0700
+UNIT
+cat >/etc/systemd/system/xbox-alerts.timer <<'UNIT'
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=30s
+AccuracySec=5s
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now xbox-alerts.timer

@@ -19,6 +19,12 @@ def request(login=None, protocol=b'\x8a\x06', transfer=False, reconnect=False):
         frame(handshake + (b'\x03' if reconnect else b'\x02')) + frame(b'\x00' + frame(login) + bytes(16)))
     with socket.create_connection(('127.0.0.1', 25565), timeout=4) as conn:
         conn.sendall(msg)
+        if reconnect:
+            # The encryption request's frame length spans multiple VarInt bytes.
+            with conn.makefile('rb') as stream:
+                while ord(stream.read(1)) & 0x80:
+                    pass
+                return stream.read(1)
         if not transfer:
             return conn.recv(4096)
         conn.settimeout(25)
@@ -27,7 +33,14 @@ def request(login=None, protocol=b'\x8a\x06', transfer=False, reconnect=False):
             def packet():
                 return stream.read(ord(stream.read(1)))
 
-            assert packet()[0] == 2  # Login success
+            # 26.4 login_finished: profile UUID, name, no properties, session UUID, flags.
+            finished = packet()
+            profile_end = 17 + len(frame(login)) + 1
+            assert finished[0] == 2 and finished[17:profile_end] == frame(login) + b'\x00'
+            if protocol == b'\x89\x06':  # Geyser's 26.3 has no connection options byte
+                assert len(finished[profile_end:]) == 16
+            else:
+                assert len(finished[profile_end:]) == 17 and finished[-1] == 0
             conn.sendall(frame(b'\x03'))  # Login acknowledged
             while True:
                 data = packet()
@@ -99,6 +112,8 @@ if __name__ == '__main__':
     config = config.replace('${idle}', '6').replace('${minimum}', '1')
     config = config.replace('${jsonencode(version)}', '"26.4"').replace('${protocol}', '778')
     config = config.replace('${jsonencode(target)}', '"mc.example.org:25565"')
+    config = config.replace('%{ if server_name != null ~}', '').replace('%{ endif ~}', '')
+    config = config.replace('${jsonencode("${server_name}', '"Test Server').replace('")}', '"')
     Path('lazymc.toml').write_text(config)
     Path('server.properties').write_text('white-list=true')
     Path('whitelist.json').write_text('[{"name":"Notch"}]')
@@ -114,20 +129,24 @@ if __name__ == '__main__':
     wrapper.prepare()
     proxy = subprocess.Popen(['/usr/local/bin/lazymc', 'start'], cwd=wrapper.RUNTIME)
     try:
-        wait_for(lambda: b'sleeping' in request())
+        wait_for(lambda: b'Sleeping' in request())
         assert b'white-listed' in request(b'Stranger')
         assert not counts.read_text()
         Path('state').write_text('stopping')
-        with ThreadPoolExecutor(2) as pool:
+        with ThreadPoolExecutor(3) as pool:
             modern = pool.submit(request, b'Notch', transfer=True)
+            geyser = pool.submit(request, b'Notch', protocol=b'\x89\x06', transfer=True)
+            patch = pool.submit(request, b'Notch', protocol=b'\x8b\x06', transfer=True)  # 26.4.1
             assert b'starting' in request(b'Notch', protocol=b'\xfd\x05')  # 765
-            assert modern.result() == b'\x0b' + frame(b'mc.example.org') + b'\xdd\xc7\x01'
+            assert modern.result() == b'\x0c' + frame(b'mc.example.org') + b'\xdd\xc7\x01'
+            assert geyser.result() == modern.result()
+            assert patch.result() == modern.result()
         wait_for(lambda: b'TestBackend' in request())
         # Online-mode Java responds to a transferred login with an encryption request.
-        assert request(b'Notch', reconnect=True)[1] == 1
+        assert request(b'Notch', reconnect=True) == b'\x01'
         assert counts.read_text() == '1'
         wait_for(lambda: counts.read_text() == '10')
-        wait_for(lambda: b'sleeping' in request())
+        wait_for(lambda: b'Sleeping' in request())
         assert 'minecraft-backend' not in hosts.read_text()
         print('PASS: sleeping ping, rejection, concurrent wake, transfer, kick, forwarding, idle shutdown')
     finally:

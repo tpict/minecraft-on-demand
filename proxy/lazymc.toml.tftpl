@@ -18,6 +18,13 @@ stop_timeout = 180
 sleep_after = ${idle}
 min_online_time = ${minimum}
 
+%{ if server_name != null ~}
+[motd]
+sleeping = ${jsonencode("${server_name}\nSleeping - join to wake up")}
+starting = ${jsonencode("${server_name}\nStarting up...")}
+stopping = ${jsonencode("${server_name}\nGoing to sleep...")}
+
+%{ endif ~}
 [join]
 methods = ["transfer", "kick"]
 
