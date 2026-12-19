@@ -25,6 +25,7 @@ locals {
   server_subnets = sort([for subnet in data.aws_subnet.public : subnet.id if subnet.availability_zone == var.server_availability_zone])
 
   bootstrap = templatefile("${path.module}/ec2-bootstrap.sh.tftpl", {
+    pack_files = local.pack_files
     floodgate = var.enable_bedrock ? templatefile("${path.module}/floodgate.sh.tftpl", {
       parameter = aws_ssm_parameter.floodgate[0].name
       version   = aws_ssm_parameter.floodgate[0].version
@@ -36,6 +37,7 @@ locals {
     from_scratch = aws_ebs_volume.world.snapshot_id == "" && aws_ebs_volume.world.encrypted
     environment  = join("\n", [for k, v in local.server_environment_variables : "${k}=${v}"])
     unit = templatefile("${path.module}/minecraft.service.tftpl", {
+      packwiz = local.pack_dir != null
       bedrock = var.enable_bedrock
       image   = var.minecraft_image
       group   = aws_cloudwatch_log_group.server-log-group.name
@@ -68,6 +70,14 @@ resource "aws_instance" "minecraft" {
   user_data_replace_on_change = true
   user_data_base64            = base64gzip(replace(local.bootstrap, local.source_comment, ""))
   lifecycle {
+    precondition {
+      condition     = alltrue([for name in keys(local.pack_files) : can(regex("^[A-Za-z0-9_./+-]+$", name))])
+      error_message = "Packwiz metadata filenames must be safe shell paths."
+    }
+    precondition {
+      condition     = length(base64gzip(replace(local.bootstrap, local.source_comment, ""))) <= 21844
+      error_message = "Compressed Minecraft bootstrap exceeds the EC2 user data limit (16 KiB)."
+    }
     # Pick up the latest OS image on replacement, not every time Amazon publishes one.
     ignore_changes = [ami]
   }

@@ -5,7 +5,7 @@ allowed_players = ["YourUsername"]
 # Optional listing for Java and Bedrock. The second line changes during wake-up.
 # server_name        = "My Minecraft Server"
 # server_description = "Survival with friends"
-# Optional Geyser + Floodgate (Fabric 26.4). Use exact Xbox gamertags.
+# Optional Geyser + Floodgate. Use exact Xbox gamertags.
 # enable_bedrock = true
 # allowed_bedrock_players = ["Example Player"]
 # For a GeyserMC cache miss, append = and the verified 16-digit hex XUID
@@ -21,12 +21,12 @@ server_availability_zone = "us-east-1a" # Check offerings before deployment.
 server_instance_type = "c8a.xlarge"
 server_storage_size = 20
 minecraft_memory = "5G"
+# Optional local Fabric pack, relative to infra/. The repo ignores /modpack/.
+# packwiz_dir = "../modpack"
 server_environment_variables = {
   # SEED = "123456789"
-  FABRIC_LOADER_VERSION = "0.20.1"
   TYPE              = "FABRIC"
   OPS               = "YourUsername"
-  MODRINTH_PROJECTS = "fabric-api:7GNp109z,carpet:njLz4gX0,lithium:TeGISspc,distanthorizons:6z84fgxm,chunky:TixXfsPc,c2me-fabric:2OBXCS1e"
 }
 
 tags = {

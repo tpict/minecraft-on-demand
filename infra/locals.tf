@@ -1,4 +1,18 @@
 locals {
+  pack_dir = var.packwiz_dir
+  # Read the two version strings written by packwiz before the image starts.
+  pack_versions = local.pack_dir == null ? {} : { for pair in regexall("(?m)^\\s*(minecraft|fabric)\\s*=\\s*\"([^\"]+)\"", file("${local.pack_dir}/pack.toml")) : pair[0] => pair[1] }
+  game          = local.pack_dir == null ? coalesce(var.minecraft_version, "26.4") : local.pack_versions.minecraft
+  protocols     = { "26.4" = 778, "26.4.1" = 779 }
+  protocol      = var.minecraft_protocol != null ? var.minecraft_protocol : local.protocols[local.game]
+  pack_files = local.pack_dir != null ? {
+    for name in setunion(["pack.toml", "index.toml"], fileset(local.pack_dir, "mods/*.pw.toml")) :
+    name => filebase64("${local.pack_dir}/${name}")
+  } : {}
+  pack_environment = local.pack_dir != null ? {
+    FABRIC_LOADER_VERSION = local.pack_versions.fabric
+    PACKWIZ_URL           = "file:///pack/pack.toml"
+  } : {}
   # Keep ## notes out of startup scripts. Editing them would replace the machines.
   source_comment = "/(?m)^[ \\t]*## [^\\n]*\\n/"
 
@@ -10,10 +24,10 @@ locals {
   server_environment_variables = merge({
     EULA        = "TRUE"
     TYPE        = "FABRIC"
-    VERSION     = var.minecraft_version
+    VERSION     = local.game
     MEMORY      = var.minecraft_memory
     ENABLE_RCON = "TRUE"
-    }, local.motd_environment, var.server_environment_variables, {
+    }, local.motd_environment, local.pack_environment, var.server_environment_variables, {
     ONLINE_MODE             = "TRUE"
     ENABLE_WHITELIST        = "TRUE"
     ENFORCE_WHITELIST       = "TRUE"

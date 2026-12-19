@@ -61,6 +61,22 @@ chmod 755 /usr/local/bin/check-world
 /usr/local/bin/check-world
 ## The Minecraft image runs as user 1000 and group 1000.
 chown 1000:1000 /srv/minecraft
+%{ if length(pack_files) > 0 ~}
+## Ship the exact pack selected at plan time, even for private repositories.
+install -d /opt/packwiz/mods
+%{ for name, data in pack_files ~}
+echo '${data}' | base64 -d > '/opt/packwiz/${name}'
+%{ endfor ~}
+## Keep old Modrinth jars out of Fabric's search path. Mark the migration
+## on EBS so host replacements preserve packwiz's managed mods.
+if [[ ! -e /srv/minecraft/.packwiz-migrated ]]; then
+  if [[ -d /srv/minecraft/mods ]]; then
+    [[ ! -e /srv/minecraft/mods.before-packwiz ]]
+    mv -T /srv/minecraft/mods /srv/minecraft/mods.before-packwiz
+  fi
+  touch /srv/minecraft/.packwiz-migrated
+fi
+%{ endif ~}
 ${floodgate~}
 ## Base64 keeps the shell from interpreting quotes or dollar signs in Docker settings.
 install -m 600 /dev/null /etc/minecraft.env

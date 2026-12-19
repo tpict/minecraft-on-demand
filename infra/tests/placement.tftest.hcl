@@ -26,6 +26,7 @@ override_module {
 }
 
 variables {
+  packwiz_dir                            = null
   allowed_players                        = ["Notch"]
   domain_name                            = "example.org"
   server_availability_zone               = "us-east-1a"
@@ -73,6 +74,36 @@ run "custom_listing" {
     }), "primary-motd: \"Sam's \\\"Realm\\\"\"\n  secondary-motd: \"Survival with friends\"\n  passthrough-motd: true")
     error_message = "Xbox discovery needs both Geyser MOTD lines before the first Bedrock ping."
   }
+}
+
+run "packwiz_bedrock" {
+  command = plan
+  variables {
+    packwiz_dir                  = "tests/fixtures/empty-pack"
+    enable_bedrock               = true
+    allowed_bedrock_players      = ["Cached=000900000000000A"]
+    server_environment_variables = {}
+  }
+  assert {
+    condition = (
+      local.server_environment_variables.VERSION == local.pack_versions.minecraft &&
+      local.server_environment_variables.FABRIC_LOADER_VERSION == local.pack_versions.fabric &&
+      local.server_environment_variables.PACKWIZ_URL == "file:///pack/pack.toml" &&
+      !contains(keys(local.server_environment_variables), "MODRINTH_PROJECTS") &&
+      contains(keys(local.pack_files), "index.toml") &&
+      strcontains(local.proxy_files["lazymc.toml"], tostring(local.protocol))
+    )
+    error_message = "Use the local pack and avoid a second Fabric API installation for Bedrock."
+  }
+}
+
+run "reject_stale_pins" {
+  command = plan
+  variables {
+    packwiz_dir                  = "tests/fixtures/empty-pack"
+    server_environment_variables = { MODRINTH_PROJECTS = "fabric-api:stale" }
+  }
+  expect_failures = [var.packwiz_dir]
 }
 
 run "bedrock" {

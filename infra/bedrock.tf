@@ -4,7 +4,7 @@ variable "enable_bedrock" {
   default     = false
   nullable    = false
   validation {
-    condition     = !var.enable_bedrock || (var.minecraft_version == "26.4" && lookup(var.server_environment_variables, "VERSION", "26.4") == "26.4" && lookup(var.server_environment_variables, "TYPE", "FABRIC") == "FABRIC")
+    condition     = !var.enable_bedrock || (local.game == "26.4" && lookup(var.server_environment_variables, "VERSION", local.game) == local.game && lookup(var.server_environment_variables, "TYPE", "FABRIC") == "FABRIC")
     error_message = "The pinned Floodgate build requires Fabric 26.4."
   }
 }
@@ -107,11 +107,12 @@ locals {
     uuid = xuid == null ? data.external.xbox[name].result.uuid : "00000000-0000-0000-${substr(xuid, 0, 4)}-${substr(xuid, 4, 12)}"
   }]
   projects = lookup(var.server_environment_variables, "MODRINTH_PROJECTS", "")
-  bedrock_environment = {
-    MODRINTH_PROJECTS       = can(regex("(^|[,\\s])fabric-api([:,\\s]|$)", local.projects)) ? local.projects : join(",", compact([local.projects, "fabric-api:7GNp109z"]))
+  bedrock_environment = merge(local.pack_dir != null ? {} : {
+    MODRINTH_PROJECTS = can(regex("(^|[,\\s])fabric-api([:,\\s]|$)", local.projects)) ? local.projects : join(",", compact([local.projects, "fabric-api:7GNp109z"]))
+    }, {
     JVM_OPTS                = trimspace("${lookup(var.server_environment_variables, "JVM_OPTS", "")} -Dfabric.addMods=/bedrock/floodgate.jar:/bedrock/viafabric.jar:/bedrock/version.jar:/bedrock/backwards.jar")
     ENFORCE_SECURE_PROFILE  = "FALSE"
     WHITELIST_FILE          = "/bedrock/whitelist.json"
     EXISTING_WHITELIST_FILE = "SYNC_FILE_MERGE_LIST"
-  }
+  })
 }

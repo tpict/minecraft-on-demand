@@ -42,14 +42,27 @@ variable "minecraft_image" {
 }
 
 variable "minecraft_version" {
-  default = "26.4"
+  default = null
   type    = string
 }
 
 variable "minecraft_protocol" {
-  description = "Java protocol number shown by lazymc while sleeping (778 for 26.4)."
-  default     = 778
+  description = "Java protocol for the sleeping MOTD. Defaults to the protocol for the pack's Minecraft version."
+  default     = null
   type        = number
+}
+
+variable "packwiz_dir" {
+  description = "Optional local Fabric pack directory, absolute or relative to infra/."
+  type        = string
+  default     = null
+  validation {
+    condition = var.packwiz_dir == null || (
+      var.minecraft_version == null && lookup(var.server_environment_variables, "TYPE", "FABRIC") == "FABRIC" &&
+      length(setintersection(keys(var.server_environment_variables), ["VERSION", "MODRINTH_PROJECTS", "FABRIC_LOADER_VERSION", "PACKWIZ_URL"])) == 0
+    )
+    error_message = "Packwiz requires Fabric. Remove minecraft_version and manual VERSION, MODRINTH_PROJECTS, FABRIC_LOADER_VERSION and PACKWIZ_URL overrides."
+  }
 }
 
 variable "minecraft_memory" {

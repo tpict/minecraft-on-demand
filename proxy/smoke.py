@@ -1,5 +1,6 @@
 """Container smoke test: real lazymc + wrapper, simulated AWS, live Java server."""
 from concurrent.futures import ThreadPoolExecutor
+import json
 import os
 from pathlib import Path
 import socket
@@ -7,13 +8,20 @@ import subprocess
 import sys
 import time
 import tempfile
+import tomllib
+
+
+release = tomllib.loads(Path(__file__).with_name("pack.toml").read_text())["versions"]
+number = int(os.environ["MINECRAFT_PROTOCOL"])
+assert 128 <= number < 16384, "Expected a two-byte Java protocol VarInt"
+locked_protocol = bytes([(number & 127) | 128, number >> 7])
 
 
 def frame(data):
     return bytes([len(data)]) + data
 
 
-def request(login=None, protocol=b'\x8a\x06', transfer=False, reconnect=False):
+def request(login=None, protocol=locked_protocol, transfer=False, reconnect=False):
     handshake = b'\x00' + protocol + b'\x09localhost\x63\xdd'
     msg = frame(handshake + b'\x01') + frame(b'\x00') if login is None else (
         frame(handshake + (b'\x03' if reconnect else b'\x02')) + frame(b'\x00' + frame(login) + bytes(16)))
@@ -71,7 +79,7 @@ class FakeAWS:
             Path('state').write_text('running')
         elif state == 'stopping':
             Path('state').write_text('stopped')
-        host = {'State': {'Name': state}}
+        host: dict[str, object] = {'State': {'Name': state}}
         if state == 'running':
             host['PublicIpAddress'] = socket.gethostbyname('mod-test-mc')
         return {'Reservations': [{'Instances': [host]}]}
@@ -110,7 +118,7 @@ if __name__ == '__main__':
     config = Path('lazymc.toml.tftpl').read_text().replace('wrapper.py', 'smoke.py')
     config = config.replace('/opt/lazymc', str(Path.cwd()))
     config = config.replace('${idle}', '6').replace('${minimum}', '1')
-    config = config.replace('${jsonencode(version)}', '"26.4"').replace('${protocol}', '778')
+    config = config.replace('${jsonencode(version)}', json.dumps(release["minecraft"])).replace('${protocol}', str(number))
     config = config.replace('${jsonencode(target)}', '"mc.example.org:25565"')
     config = config.replace('%{ if server_name != null ~}', '').replace('%{ endif ~}', '')
     config = config.replace('${jsonencode("${server_name}', '"Test Server').replace('")}', '"')

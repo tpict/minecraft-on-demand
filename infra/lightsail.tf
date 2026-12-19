@@ -9,8 +9,8 @@ locals {
       server_name = var.server_name
       minimum     = var.server_startup_time * 60
       idle        = var.server_shutdown_time * 60
-      version     = var.minecraft_version
-      protocol    = var.minecraft_protocol
+      version     = local.game
+      protocol    = local.protocol
       target      = "${local.subdomain}:${local.minecraft_port}"
     })
   }
