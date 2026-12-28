@@ -4,8 +4,8 @@ variable "enable_bedrock" {
   default     = false
   nullable    = false
   validation {
-    condition     = !var.enable_bedrock || (local.game == "26.4" && lookup(var.server_environment_variables, "VERSION", local.game) == local.game && lookup(var.server_environment_variables, "TYPE", "FABRIC") == "FABRIC")
-    error_message = "The pinned Floodgate build requires Fabric 26.4."
+    condition     = !var.enable_bedrock || (contains(["26.4", "26.4.1"], local.game) && lookup(var.server_environment_variables, "VERSION", local.game) == local.game && lookup(var.server_environment_variables, "TYPE", "FABRIC") == "FABRIC")
+    error_message = "The pinned Floodgate builds require Fabric 26.4 or 26.4.1."
   }
 }
 
@@ -81,6 +81,27 @@ locals {
   bedrock_xuids = { for entry in var.allowed_bedrock_players : split("=", entry)[0] => try(lower(split("=", entry)[1]), null) }
 }
 
+variable "bedrock_links" {
+  description = "Verified whitelist XUIDs mapped to Java identities. Grants the Java player's inventory and permissions."
+  type        = map(object({ name = string, uuid = string }))
+  default     = {}
+  nullable    = false
+  validation {
+    condition = alltrue([for xuid, java in var.bedrock_links : try(
+      contains(values(local.bedrock_xuids), lower(xuid)) &&
+      contains(var.allowed_players, java.name) &&
+      can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", lower(java.uuid))), false
+    )])
+    error_message = "Each link needs an explicit whitelisted XUID, whitelisted Java name and online Java UUID."
+  }
+  validation {
+    condition = alltrue([for ids in [
+      keys(var.bedrock_links), values(var.bedrock_links)[*].name, values(var.bedrock_links)[*].uuid
+    ] : length(distinct([for id in ids : lower(id)])) == length(ids)])
+    error_message = "Each XUID, Java name and Java UUID may appear in only one link."
+  }
+}
+
 data "external" "xbox" {
   for_each = var.enable_bedrock ? toset([for name, xuid in local.bedrock_xuids : name if xuid == null]) : toset([])
   program  = ["python3", "${path.module}/xbox.py", each.key]
@@ -110,7 +131,7 @@ locals {
   bedrock_environment = merge(local.pack_dir != null ? {} : {
     MODRINTH_PROJECTS = can(regex("(^|[,\\s])fabric-api([:,\\s]|$)", local.projects)) ? local.projects : join(",", compact([local.projects, "fabric-api:7GNp109z"]))
     }, {
-    JVM_OPTS                = trimspace("${lookup(var.server_environment_variables, "JVM_OPTS", "")} -Dfabric.addMods=/bedrock/floodgate.jar:/bedrock/viafabric.jar:/bedrock/version.jar:/bedrock/backwards.jar")
+    JVM_OPTS                = trimspace("${lookup(var.server_environment_variables, "JVM_OPTS", "")} -Dfabric.addMods=/bedrock/floodgate.jar:/bedrock/viafabric.jar:/bedrock/backwards.jar")
     ENFORCE_SECURE_PROFILE  = "FALSE"
     WHITELIST_FILE          = "/bedrock/whitelist.json"
     EXISTING_WHITELIST_FILE = "SYNC_FILE_MERGE_LIST"

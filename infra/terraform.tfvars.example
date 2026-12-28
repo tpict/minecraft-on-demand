@@ -10,6 +10,11 @@ allowed_players = ["YourUsername"]
 # allowed_bedrock_players = ["Example Player"]
 # For a GeyserMC cache miss, append = and the verified 16-digit hex XUID
 # to that player's entry, e.g. "Example Player=0009000000000001".
+# Optional: grant that XUID the Java account's permissions and player data.
+# Verify both IDs first. Host replacement reapplies these links.
+# bedrock_links = {
+#   "0009000000000001" = { name = "YourUsername", uuid = "12345678-1234-4123-8123-123456789abc" }
+# }
 # enable_xbox_broadcast = true # Optional Xbox Friends discovery for consoles
 # xbox_auth_notification_email_addresses = ["admin@example.com"]
 # server_notifications_email_addresses = [] # Separate start/stop notifications

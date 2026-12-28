@@ -27,10 +27,13 @@ locals {
   bootstrap = templatefile("${path.module}/ec2-bootstrap.sh.tftpl", {
     pack_files = local.pack_files
     floodgate = var.enable_bedrock ? templatefile("${path.module}/floodgate.sh.tftpl", {
+      game      = local.game
       parameter = aws_ssm_parameter.floodgate[0].name
       version   = aws_ssm_parameter.floodgate[0].version
       region    = var.aws_region
       whitelist = jsonencode(local.bedrock_whitelist)
+      links     = jsonencode(var.bedrock_links)
+      sync      = file("${path.module}/sync-links.py")
     }) : ""
     volume       = aws_ebs_volume.world.id
     created      = aws_ebs_volume.world.create_time

@@ -32,6 +32,7 @@ variables {
   server_availability_zone               = "us-east-1a"
   enable_bedrock                         = false
   allowed_bedrock_players                = []
+  bedrock_links                          = {}
   enable_xbox_broadcast                  = false
   xbox_auth_notification_email_addresses = []
 }

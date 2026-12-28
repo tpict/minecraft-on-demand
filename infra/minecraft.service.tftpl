@@ -22,7 +22,9 @@ ExecStart=/usr/bin/docker run --rm --init --name minecraft --pull=missing \
 %{ endif ~}
 %{ if bedrock ~}
   --mount type=bind,src=/opt/bedrock,dst=/bedrock,readonly \
-  --mount type=bind,src=/opt/floodgate,dst=/data/config/floodgate \
+  --mount type=bind,src=/opt/floodgate/key.pem,dst=/data/config/floodgate/key.pem,readonly \
+  --mount type=bind,src=/opt/floodgate/config.yml,dst=/data/config/floodgate/config.yml,readonly \
+  --mount type=bind,src=/opt/floodgate/floodgate-sqlite-database.jar,dst=/data/config/floodgate/floodgate-sqlite-database.jar,readonly \
 %{ endif ~}
   --log-driver=awslogs --log-opt awslogs-group=${group} --log-opt awslogs-region=${region} \
   ${image}

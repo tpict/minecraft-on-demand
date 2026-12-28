@@ -1,22 +1,59 @@
-## Keep the mod, key and config on the replaceable OS disk, outside the world volume.
+## Keep SQLite and its journal on EBS. Mount the managed files from the OS disk.
 dnf install -y unzip
 install -d /opt/bedrock
+install -d -o 1000 -g 1000 /srv/minecraft/config
+install -d -m 0700 -o 1000 -g 1000 /srv/minecraft/config/floodgate
 install -d -m 0700 -o 1000 /opt/floodgate
-## Geyser 2.12.2 speaks Java 26.3 (777); ViaBackwards translates to 26.4 (778).
-## Override ViaFabric's embedded ViaVersion snapshot to match ViaBackwards.
-curl -fsSL --retry 4 https://cdn.modrinth.com/data/P1OZGk5p/versions/kKCCUxhD/ViaVersion-5.13.2.jar -o /opt/bedrock/version.jar
-echo '0d296ca31012ebe50d35c34a218be10291d1f670c7ae2b63a5adcb817fdb2607b0a6e3a880c6c7da3ce59e6ebfae5e8fc0649a0e5a8953046ecba3a4e1da0db2  /opt/bedrock/version.jar' | sha512sum -c -
-curl -fsSL --retry 4 https://cdn.modrinth.com/data/YlKdE5VK/versions/wNLPnJK1/ViaFabric-0.4.22%2B203-26.x.jar -o /opt/bedrock/viafabric.jar
-echo '79b5113ba65dd48c400a6c0a04590603bbf94f234082b7d0390d7f5e3f8883b0839e2d1a72719dbce6bfb9ede7c426bd88c13cf4cf85fbcbe756fed6d1dd383c  /opt/bedrock/viafabric.jar' | sha512sum -c -
+## Geyser 2.12.2 speaks Java 26.3 (777); ViaBackwards translates to 26.4 or 26.4.1.
+## Use ViaFabric's bundled ViaVersion; build 207 needs KeyExchangeVersionProvider.
+curl -fsSL --retry 4 https://cdn.modrinth.com/data/YlKdE5VK/versions/8NaOQVJH/ViaFabric-0.4.22%2B207-26.x.jar -o /opt/bedrock/viafabric.jar
+echo '5001676b8134161d47d80c5fd5a98fe15713c20c760c41c49bb5ffadb50fe55215404c3efaed806fb27554374145471dc4a9fe249e3d0622d968f34fa961a95f  /opt/bedrock/viafabric.jar' | sha512sum -c -
 curl -fsSL --retry 4 https://cdn.modrinth.com/data/NpvuJQoq/versions/dEwi3U1a/ViaBackwards-5.13.2.jar -o /opt/bedrock/backwards.jar
 echo '6ac2e023ece0e9b2d4a5400fe2ca48a899a5049b5a446e2bdcc0b4e3b9d5f7167b47e546f5ca755e54dbb3ae1265ecf85f75350c5da915bd7ff38fde3749c33b  /opt/bedrock/backwards.jar' | sha512sum -c -
+%{ if game == "26.4.1" ~}
+curl -fsSL --retry 4 https://cdn.modrinth.com/data/bWrNNfkb/versions/B2A3nP6t/Floodgate-Fabric-2.2.8-b72.jar -o /opt/bedrock/floodgate.jar
+echo '3e463c8dc49a75bdeedd7dbc11127db9328b0e6a11cec0cc27a3a9fb2af9835383ca24cbb72b4fe7b483bd884e9654eaba4122e0a7e41e93ca6797e73e6f21d8  /opt/bedrock/floodgate.jar' | sha512sum -c -
+%{ else ~}
 curl -fsSL --retry 4 https://cdn.modrinth.com/data/bWrNNfkb/versions/3p5qI8tY/Floodgate-Fabric-2.2.8-b70.jar -o /opt/bedrock/floodgate.jar
 echo '9c39bfb79bbdd2921a28d078a4905218ea05f021b6dc3c0e53017762351080c54dd63821b88c891a44d2254f1297a2d741b06bb4f3680e846799e2258dd0dde9  /opt/bedrock/floodgate.jar' | sha512sum -c -
+%{ endif ~}
 aws --region '${region}' ssm get-parameter --name '${parameter}:${version}' --with-decryption --query Parameter.Value --output text | base64 -d > /opt/floodgate/key.pem
 test "$(stat -c %s /opt/floodgate/key.pem)" = 16
-## Account linking would replace the XUID-based identity used by the whitelist.
-unzip -p /opt/bedrock/floodgate.jar config.yml | sed 's/^  enabled: true/  enabled: false/;s/^  uuid:.*/  uuid: '"$(cat /proc/sys/kernel/random/uuid)"'/' > /opt/floodgate/config.yml
+curl -fsSL --retry 4 https://download.geysermc.org/v2/projects/floodgatedb/versions/2.2.5/builds/138/downloads/sqlite -o /opt/floodgate/sqlite.download
+echo 'df4ae91e452f7124f11b97d625357b00b13208c056e68c5473e1599b1e443317  /opt/floodgate/sqlite.download' | sha256sum -c -
+## Floodgate's Guice only recognizes Jakarta annotations. Build 138 uses javax
+## for dataDirectory, leaving it null. Update both length-prefixed descriptors.
+python3 - <<'PY'
+from zipfile import ZipFile
+
+def descriptor(package, name):
+    value = f"L{package}/inject/{name};".encode()
+    return len(value).to_bytes(2, "big") + value
+
+with ZipFile("/opt/floodgate/sqlite.download") as src, ZipFile("/opt/floodgate/floodgate-sqlite-database.jar", "w") as dst:
+    for entry in src.infolist():
+        data = src.read(entry)
+        if entry.filename == "org/geysermc/floodgate/database/SqliteDatabase.class":
+            for name in ("Inject", "Named"):
+                old = descriptor("javax", name)
+                if data.count(old) != 1:
+                    raise ValueError(f"Unexpected SQLite annotation: {name}")
+                data = data.replace(old, descriptor("jakarta", name))
+        dst.writestr(entry, data)
+PY
+rm /opt/floodgate/sqlite.download
+## The pinned config enables linking and commands with SQLite. Only honor local links.
+unzip -p /opt/bedrock/floodgate.jar config.yml | sed '
+  s/^  enable-own-linking: false/  enable-own-linking: true/
+  s/^  enable-global-linking: true/  enable-global-linking: false/
+  /^metrics:/,$s/^  enabled: true/  enabled: false/
+  s/^  uuid:.*/  uuid: '"$(cat /proc/sys/kernel/random/uuid)"'/
+' > /opt/floodgate/config.yml
 chown 1000:1000 /opt/floodgate/*
+## Run as the server user so SQLite and its journal stay writable on EBS.
+setpriv --reuid=1000 --regid=1000 --clear-groups python3 - '${links}' <<'PY'
+${sync}
+PY
 cat >/opt/bedrock/whitelist.json <<'JSON'
 ${whitelist}
 JSON
