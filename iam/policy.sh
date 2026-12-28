@@ -7,14 +7,12 @@ case "${1:-}" in
   plan|apply) ;;
   operator)
     # Runtime access is scoped to the deployed instance, not inferred by Pike.
-    terraform -chdir=infra output -json mc | jq -e -f iam/operator.jq
+    AWS_PROFILE=minecraft-plan terraform -chdir=infra output -json mc | jq -e -f iam/operator.jq
     exit ;;
   *) echo 'Usage: bash iam/policy.sh plan|apply|operator' >&2; exit 2 ;;
 esac
 
-account=""
-if [[ $1 == apply ]]; then
-  account=$(aws configure get sso_account_id --profile minecraft-plan)
-fi
+account=${MINECRAFT_ACCOUNT_ID:-$(aws configure get sso_account_id --profile minecraft-plan)}
+[[ $account =~ ^[0-9]{12}$ ]] || { echo 'Invalid deployment account' >&2; exit 1; }
 
 pike scan -d infra -p aws -o json | jq -e --arg mode "$1" --arg account "$account" -f iam/policy.jq

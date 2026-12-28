@@ -2,14 +2,13 @@
 set -euo pipefail
 
 cd "$(dirname "$0")"
-target=$(terraform -chdir=infra output -json mc)
-region=$(jq -er .region <<< "$target")
-instance=$(jq -er .instance_id <<< "$target")
 export AWS_PROFILE="${AWS_PROFILE:-minecraft-operator}"
-export AWS_REGION="$region"
-
-state=$(aws ec2 describe-instances --instance-ids "$instance" \
-  --query 'Reservations[0].Instances[0].State.Name' --output text)
+hosts=$(aws ec2 describe-instances --filters \
+  'Name=iam-instance-profile.arn,Values=arn:aws:iam::*:instance-profile/mod-minecraft-profile-*' \
+  'Name=instance-state-name,Values=pending,running,stopping,stopped' \
+  --query 'Reservations[].Instances[].[InstanceId,State.Name]' --output json)
+instance=$(jq -er 'if length == 1 then .[0][0] else error("Expected one Minecraft host; check profile and region") end' <<< "$hosts")
+state=$(jq -er '.[0][1]' <<< "$hosts")
 if [[ $state != running ]]; then
   echo "Minecraft is asleep or starting (EC2: $state)." >&2
   exit 1

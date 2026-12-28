@@ -142,3 +142,16 @@ else
     ]
   | .plan | allow_server_diagnostics | discovery | scope_builds | scope_floodgate | scope_xbox
 end
+# Pike infers DynamoDB locking from the S3 backend. This root uses only
+# native S3 locks and has no DynamoDB resources.
+| .Statement |= map(.Action |= map(select(startswith("dynamodb:") | not)) | select(.Action != []))
+| "arn:aws:s3:::terraform-state-\($account)" as $bucket
+| "\($bucket)/mod/terraform.tfstate" as $state
+| .Statement += [
+    {Sid: "ListStatePrefix", Effect: "Allow", Action: ["s3:ListBucket"], Resource: [$bucket],
+     Condition: {StringLike: {"s3:prefix": "mod/*"}}},
+    {Sid: "TerraformState", Effect: "Allow", Resource: [$state],
+     Action: (if $mode == "apply" then ["s3:GetObject", "s3:PutObject"] else ["s3:GetObject"] end)},
+    {Sid: "ManageStateLock", Effect: "Allow", Resource: ["\($state).tflock"],
+     Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]}
+  ]
